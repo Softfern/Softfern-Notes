@@ -1,0 +1,58 @@
+[package]
+name = "softfern-notes"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.88"
+authors = ["Softfern contributors"]
+description = "Simple software for everyone. A fast, private, open-source desktop notes application."
+license = "MIT"
+readme = "README.md"
+keywords = ["notes", "desktop", "iced", "rust"]
+categories = ["gui"]
+
+[lib]
+name = "softfern_notes"
+path = "src/lib.rs"
+
+[[bin]]
+name = "softfern-notes"
+path = "src/main.rs"
+
+[dependencies]
+iced = { version = "0.14", features = ["markdown", "svg", "tokio", "fira-sans"] }
+iced_core = "0.14"
+iced_winit = { version = "0.14", default-features = false }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "fs", "macros"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["fmt"] }
+tracing-appender = "0.2"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6"
+rfd = "0.15"
+auto-launch = "0.6"
+tray-icon = "0.20"
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[profile.dev]
+opt-level = 1
