@@ -93,5 +93,8 @@ fn config_defaults_are_usable() {
     assert!(config.general.autosave_ms >= 200);
     assert_eq!(config.general.default_title, "Untitled note");
     assert!(config.shortcuts.contains_key("new_note"));
-    assert_eq!(config.shortcuts["new_note"], "Ctrl+N");
+    assert_eq!(
+        config.shortcuts["new_note"],
+        softfern_notes::shortcuts::canonical_combo("Ctrl+N").unwrap()
+    );
 }
