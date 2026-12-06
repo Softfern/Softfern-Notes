@@ -1,255 +1,276 @@
-//! Collapsible navigation sidebar.
+//! Collapsible navigation sidebar built from Softfern UI controls.
 
-use iced::widget::{button, column, container, row, scrollable, text};
+use iced::widget::{column, container, row, scrollable};
 use iced::{Alignment, Element, Length};
+use softfern_core::icons::Icon;
+use softfern_core::ui::theme::{ControlSize, Space, Theme};
+use softfern_core::ui::{ButtonVariant, button, icon_button, sidebar_with_width, text};
 
-use super::button::icon_button;
-use super::icon::{Icon, view as icon};
-use crate::app::{Message, Navigation};
+use crate::app::{DialogKind, Message, Navigation};
 use crate::database::repository;
-use crate::themes::{ButtonKind, button_style, pad};
 
 pub fn view(state: &crate::app::AppState) -> Element<'_, Message> {
-    let palette = state.palette();
-    let width = if state.sidebar_collapsed {
-        52.0
+    let theme = state.theme();
+    let collapsed = state.sidebar_collapsed;
+    let width = if collapsed {
+        72.0
     } else {
-        f32::from(state.sidebar_width)
+        f32::from(state.sidebar_width).max(200.0)
     };
 
-    let logo: Element<'_, Message> = row![
-        icon::<Message>(Icon::Note, 18, palette.accent),
-        if state.sidebar_collapsed {
-            Element::from(iced::widget::Space::new().width(0))
-        } else {
-            Element::from(text("Softfern Notes").size(14).color(palette.text))
-        },
-    ]
-    .spacing(9)
-    .align_y(Alignment::Center)
-    .into();
+    let logo: Element<'_, Message> = if collapsed {
+        Icon::Leaf.view::<Message>(
+            theme.control_icon_size(ControlSize::Medium),
+            theme.ui_palette().accent,
+        )
+    } else {
+        row![
+            Icon::Leaf.view::<Message>(
+                theme.control_icon_size(ControlSize::Medium),
+                theme.ui_palette().accent,
+            ),
+            text::title(&theme, "Softfern Notes"),
+        ]
+        .spacing(theme.space(Space::Sm))
+        .align_y(Alignment::Center)
+        .into()
+    };
 
-    let toggle = icon_button(
-        Icon::SidebarLeft,
-        "Collapse sidebar",
-        14,
-        palette,
-        ButtonKind::Ghost,
-        Some(Message::ToggleSidebar),
-    );
+    let toggle = icon_button(&theme, Icon::SidebarLeft)
+        .tooltip(if collapsed {
+            "Expand sidebar"
+        } else {
+            "Collapse sidebar"
+        })
+        .size(ControlSize::Small)
+        .on_press(Message::ToggleSidebar);
 
     let header = row![logo, iced::widget::Space::new().width(Length::Fill), toggle]
-        .spacing(4)
+        .spacing(theme.space(Space::Xs))
         .align_y(Alignment::Center)
-        .padding([10, 10]);
+        .padding(iced::Padding {
+            top: 0.0,
+            right: 0.0,
+            bottom: theme.space(Space::Sm),
+            left: 0.0,
+        });
 
-    let mut nav = column![].spacing(2).width(Length::Fill);
+    let mut nav = column![]
+        .spacing(theme.space(Space::Xs))
+        .width(Length::Fill);
 
-    let primary: &[(Navigation, Icon, &'static str)] = &[
+    for (destination, icon, label) in [
         (Navigation::All, Icon::Note, "All notes"),
         (Navigation::Recent, Icon::Clock, "Recent notes"),
-        (Navigation::Pinned, Icon::Pin, "Pinned notes"),
+        (Navigation::Pinned, Icon::Star, "Pinned notes"),
         (Navigation::Archive, Icon::Archive, "Archive"),
         (Navigation::Trash, Icon::Trash, "Trash"),
-    ];
-    for (navigation, glyph, label) in primary {
-        nav = nav.push(nav_item(state, *glyph, label, navigation));
+    ] {
+        nav = nav.push(nav_item(
+            &theme,
+            &state.navigation,
+            icon,
+            label,
+            destination,
+            collapsed,
+        ));
     }
 
-    if !state.sidebar_collapsed {
+    if !collapsed {
         nav = nav.push(section_header(
-            palette,
+            &theme,
             "Folders",
-            Some(Message::OpenDialog(crate::app::DialogKind::NewFolder)),
+            Message::OpenDialog(DialogKind::NewFolder),
         ));
         for folder in &state.folders {
             let count = state
                 .database
                 .with(|conn| repository::folder_note_count(conn, &folder.id))
                 .unwrap_or(0);
-            let label = format!("{}  {}", folder.name, count);
+            let destination = Navigation::Folder(folder.id.clone());
+            let active = state.navigation == destination;
             nav = nav.push(managed_item(
-                state,
+                &theme,
                 Icon::Folder,
-                label,
-                Navigation::Folder(folder.id.clone()),
-                crate::app::DialogKind::ManageFolder {
+                format!("{}  ·  {}", folder.name, count),
+                destination,
+                DialogKind::ManageFolder {
                     id: folder.id.clone(),
                     color: folder.color.clone(),
                 },
+                active,
             ));
         }
         if state.folders.is_empty() {
-            nav = nav.push(text("No folders yet").size(11).color(palette.muted));
+            nav = nav.push(empty_hint(&theme, "No folders yet"));
         }
 
         nav = nav.push(section_header(
-            palette,
+            &theme,
             "Tags",
-            Some(Message::OpenDialog(crate::app::DialogKind::NewTag)),
+            Message::OpenDialog(DialogKind::NewTag),
         ));
         for tag in &state.tags {
+            let destination = Navigation::Tag(tag.id.clone());
+            let active = state.navigation == destination;
             nav = nav.push(managed_item(
-                state,
+                &theme,
                 Icon::Tag,
                 tag.name.clone(),
-                Navigation::Tag(tag.id.clone()),
-                crate::app::DialogKind::ManageTag {
+                destination,
+                DialogKind::ManageTag {
                     id: tag.id.clone(),
                     color: tag.color.clone(),
                 },
+                active,
             ));
         }
         if state.tags.is_empty() {
-            nav = nav.push(text("No tags yet").size(11).color(palette.muted));
+            nav = nav.push(empty_hint(&theme, "No tags yet"));
         }
     }
 
-    let settings = nav_item(state, Icon::Settings, "Settings", &Navigation::Settings);
-
-    let resizer: Element<'_, Message> = if state.sidebar_collapsed {
-        Element::from(iced::widget::Space::new().height(0))
-    } else {
-        row![
-            icon_button(
-                Icon::Minimize,
-                "Narrow sidebar",
-                12,
-                palette,
-                ButtonKind::Ghost,
-                Some(Message::SidebarWidth(-12))
-            ),
-            icon_button(
-                Icon::Expand,
-                "Widen sidebar",
-                12,
-                palette,
-                ButtonKind::Ghost,
-                Some(Message::SidebarWidth(12))
-            ),
-        ]
-        .spacing(2)
-        .into()
-    };
-
-    let content = column![
-        header,
-        scrollable(nav).height(Length::Fill),
-        container(settings).padding([6, 10]),
-        container(resizer).padding(pad(0, 10, 8, 10)),
+    let footer = column![
+        nav_item(
+            &theme,
+            &state.navigation,
+            Icon::Settings,
+            "Settings",
+            Navigation::Settings,
+            collapsed
+        ),
+        nav_item(
+            &theme,
+            &state.navigation,
+            Icon::Info,
+            "About",
+            Navigation::About,
+            collapsed
+        ),
+        if collapsed {
+            Element::from(iced::widget::Space::new().height(0))
+        } else {
+            row![
+                icon_button(&theme, Icon::ChevronLeft)
+                    .tooltip("Narrow sidebar")
+                    .size(ControlSize::Small)
+                    .on_press(Message::SidebarWidth(-12)),
+                icon_button(&theme, Icon::ChevronRight)
+                    .tooltip("Widen sidebar")
+                    .size(ControlSize::Small)
+                    .on_press(Message::SidebarWidth(12)),
+            ]
+            .spacing(theme.space(Space::Xs))
+            .into()
+        },
     ]
-    .width(Length::Fill)
-    .height(Length::Fill);
+    .spacing(theme.space(Space::Xs))
+    .width(Length::Fill);
 
-    container(content)
-        .width(width)
-        .height(Length::Fill)
-        .style(move |_theme| iced::widget::container::Style {
-            background: Some(iced::Background::Color(palette.elevated)),
-            border: iced::Border {
-                color: palette.border,
-                width: 1.0,
-                radius: 0.0.into(),
-            },
-            ..iced::widget::container::Style::default()
-        })
-        .into()
-}
+    let content = column![header, scrollable(nav).height(Length::Fill), footer,]
+        .spacing(theme.space(Space::Sm))
+        .width(Length::Fill)
+        .height(Length::Fill);
 
-fn section_header<'a>(
-    palette: crate::themes::AppPalette,
-    title: &'a str,
-    add: Option<Message>,
-) -> Element<'a, Message> {
-    row![
-        text(title).size(11).color(palette.muted),
-        iced::widget::Space::new().width(Length::Fill),
-        icon_button(Icon::Add, "Create", 12, palette, ButtonKind::Ghost, add),
-    ]
-    .spacing(2)
-    .align_y(Alignment::Center)
-    .padding(pad(10, 10, 2, 10))
-    .into()
+    sidebar_with_width(&theme, width, content).into()
 }
 
 fn nav_item<'a>(
-    state: &'a crate::app::AppState,
-    glyph: Icon,
-    label: &'static str,
-    destination: &Navigation,
+    theme: &Theme,
+    current: &Navigation,
+    icon: Icon,
+    label: &'a str,
+    destination: Navigation,
+    collapsed: bool,
 ) -> Element<'a, Message> {
-    let owned = destination.clone();
-    nav_item_text(state, glyph, label.to_owned(), owned)
+    let active = current == &destination;
+    nav_item_state(
+        theme,
+        icon,
+        label.to_owned(),
+        destination,
+        collapsed,
+        active,
+    )
 }
 
-fn nav_item_text(
-    state: &crate::app::AppState,
-    glyph: Icon,
+fn nav_item_state(
+    theme: &Theme,
+    icon: Icon,
     label: String,
     destination: Navigation,
-) -> Element<'_, Message> {
-    let palette = state.palette();
-    let active = state.navigation == destination;
-    let kind = if active {
-        ButtonKind::Active
+    collapsed: bool,
+    active: bool,
+) -> Element<'static, Message> {
+    let variant = if active {
+        ButtonVariant::Secondary
     } else {
-        ButtonKind::Ghost
+        ButtonVariant::Ghost
     };
-    let content: Element<'_, Message> = if state.sidebar_collapsed {
-        icon::<Message>(
-            glyph,
-            16,
-            if active { palette.accent } else { palette.text },
-        )
+    if collapsed {
+        icon_button(theme, icon)
+            .tooltip(label)
+            .variant(variant)
+            .size(ControlSize::Small)
+            .on_press(Message::Navigate(destination))
+            .into()
     } else {
-        row![
-            icon::<Message>(
-                glyph,
-                15,
-                if active {
-                    palette.accent
-                } else {
-                    palette.muted
-                }
-            ),
-            text(label).size(12).color(if active {
-                palette.accent
-            } else {
-                palette.text
-            }),
-        ]
-        .spacing(9)
-        .align_y(Alignment::Center)
-        .into()
-    };
-    button(content)
-        .width(Length::Fill)
-        .padding(if palette.compact { 6 } else { 8 })
-        .style(move |_theme, status| button_style(palette, kind, status, 6.0))
-        .on_press(Message::Navigate(destination))
-        .into()
+        button(theme, label)
+            .icon(icon)
+            .variant(variant)
+            .size(ControlSize::Small)
+            .width(Length::Fill)
+            .on_press(Message::Navigate(destination))
+            .into()
+    }
 }
 
-fn managed_item(
-    state: &crate::app::AppState,
-    glyph: Icon,
-    label: String,
-    destination: Navigation,
-    dialog: crate::app::DialogKind,
-) -> Element<'_, Message> {
-    let palette = state.palette();
+fn section_header<'a>(
+    theme: &Theme,
+    title: &'a str,
+    add: Message,
+) -> Element<'a, Message> {
     row![
-        nav_item_text(state, glyph, label, destination),
-        icon_button(
-            Icon::More,
-            "Rename, recolour or delete",
-            11,
-            palette,
-            ButtonKind::Ghost,
-            Some(Message::OpenDialog(dialog)),
-        ),
+        text::caption(theme, title),
+        iced::widget::Space::new().width(Length::Fill),
+        icon_button(theme, Icon::Add)
+            .tooltip(format!("Create {title}"))
+            .size(ControlSize::Small)
+            .on_press(add),
     ]
-    .spacing(2)
+    .spacing(theme.space(Space::Xs))
+    .align_y(Alignment::Center)
+    .padding(iced::Padding {
+        top: theme.space(Space::Sm),
+        right: 0.0,
+        bottom: 0.0,
+        left: 0.0,
+    })
+    .into()
+}
+
+fn empty_hint<'a>(theme: &Theme, label: &'a str) -> Element<'a, Message> {
+    container(text::caption(theme, label))
+        .padding(iced::Padding::from([0.0, theme.space(Space::Sm)]))
+        .into()
+}
+
+fn managed_item<'a>(
+    theme: &Theme,
+    icon: Icon,
+    label: String,
+    destination: Navigation,
+    dialog: DialogKind,
+    active: bool,
+) -> Element<'a, Message> {
+    row![
+        nav_item_state(theme, icon, label, destination, false, active),
+        icon_button(theme, Icon::MoreHorizontal)
+            .tooltip("Rename, recolour, or delete")
+            .size(ControlSize::Small)
+            .on_press(Message::OpenDialog(dialog)),
+    ]
+    .spacing(theme.space(Space::Xs))
     .align_y(Alignment::Center)
     .into()
 }

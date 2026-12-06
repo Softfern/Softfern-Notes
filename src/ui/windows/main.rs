@@ -1,182 +1,201 @@
-//! Main application window: sidebar, notes list and editor.
+//! Main application window: sidebar, notes list, and editor.
 
-use iced::widget::{
-    column, container, markdown, row, scrollable, stack, text, text_editor, text_input,
+use iced::widget::{column, container, markdown, row, scrollable, stack, text_editor};
+use iced::{Alignment, Background, Border, Element, Length};
+use softfern_core::icons::Icon;
+use softfern_core::ui::theme::{Space, TextRole};
+use softfern_core::ui::{
+    ButtonVariant, NotificationKind, button, icon_button, modal, notification, page,
+    text, text_input, toolbar,
 };
-use iced::{Alignment, Element, Length};
 
 use crate::app::{Message, Navigation};
-use crate::themes::{ButtonKind, pad, text_input_style};
-use crate::ui::components::button::icon_button;
 use crate::ui::components::dialog;
-use crate::ui::components::icon::Icon;
+use crate::ui::components::empty_state::empty_state;
 use crate::ui::components::sidebar;
 use crate::ui::components::toolbar::{color_selector, formatting};
-use crate::ui::pages::{archive, notes, settings, trash};
+use crate::ui::pages::{about, archive, notes, settings, trash};
 use crate::utils::format_full;
 
 pub fn view(state: &crate::app::AppState) -> Element<'_, Message> {
-    let palette = state.palette();
+    let theme = state.theme();
     let sidebar = sidebar::view(state);
 
-    let middle: Element<'_, Message> = match state.navigation {
-        Navigation::Settings => settings::view(state),
-        Navigation::Archive => archive::view(state),
-        Navigation::Trash => trash::view(state),
-        _ => notes::view(state),
+    let content: Element<'_, Message> = match &state.navigation {
+        Navigation::Settings => row![sidebar, settings::view(state)]
+            .spacing(theme.space(Space::Sm))
+            .height(Length::Fill)
+            .width(Length::Fill)
+            .into(),
+        Navigation::About => row![sidebar, about::view(state)]
+            .spacing(theme.space(Space::Sm))
+            .height(Length::Fill)
+            .width(Length::Fill)
+            .into(),
+        Navigation::Archive | Navigation::Trash => {
+            let middle: Element<'_, Message> = if state.navigation == Navigation::Archive
+            {
+                archive::view(state)
+            } else {
+                trash::view(state)
+            };
+            row![sidebar, middle, editor_pane(state)]
+                .spacing(theme.space(Space::Sm))
+                .height(Length::Fill)
+                .width(Length::Fill)
+                .into()
+        }
+        _ => row![sidebar, notes::view(state), editor_pane(state)]
+            .spacing(theme.space(Space::Sm))
+            .height(Length::Fill)
+            .width(Length::Fill)
+            .into(),
     };
 
-    let editor = editor_pane(state);
-    let content = row![sidebar, middle, editor]
-        .height(Length::Fill)
-        .width(Length::Fill);
+    let base: Element<'_, Message> = page(
+        &theme,
+        container(content)
+            .padding(theme.space(Space::Sm))
+            .width(Length::Fill)
+            .height(Length::Fill),
+    )
+    .into();
 
-    let mut layers: Vec<Element<'_, Message>> = vec![content.into()];
-    if let Some(overlay) = dialog::view(state) {
-        layers.push(overlay);
-    }
+    let with_dialog = if let Some(panel) = dialog::view(state) {
+        modal(&theme, base, panel)
+    } else {
+        base
+    };
+
     if let Some(toast) = &state.toast {
-        layers.push(toast_view(palette, toast));
+        let kind = if toast.contains("error")
+            || toast.contains("Error")
+            || toast.contains("Could not")
+            || toast.contains("failed")
+            || toast.contains("unavailable")
+        {
+            NotificationKind::Danger
+        } else {
+            NotificationKind::Info
+        };
+        let toast = container(notification(
+            &theme,
+            kind,
+            "Softfern Notes",
+            toast.clone(),
+            Some(Message::DismissToast),
+        ))
+        .width(Length::Fixed(420.0));
+        let overlay = container(toast)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(theme.space(Space::Lg))
+            .align_x(Alignment::End)
+            .align_y(Alignment::End);
+        stack![with_dialog, overlay].into()
+    } else {
+        with_dialog
     }
-    stack(layers).into()
 }
 
 fn editor_pane(state: &crate::app::AppState) -> Element<'_, Message> {
-    let palette = state.palette();
+    let theme = state.theme();
+    let palette = theme.ui_palette();
     let editor = &state.editor;
     let note_id = editor.note_id.clone();
 
-    let title = text_input("Untitled note", &editor.title)
-        .font(crate::themes::font(&state.config.appearance.font_family))
-        .on_input(Message::TitleEdited)
-        .padding(if palette.compact { 6 } else { 8 })
-        .size(15)
-        .style(move |_theme, status: iced::widget::text_input::Status| {
-            text_input_style(
-                palette,
-                matches!(status, iced::widget::text_input::Status::Focused { .. }),
-            )
-        });
-
-    let pinned = state
-        .note(editor.note_id.as_deref().unwrap_or(""))
-        .is_some_and(|note| note.pinned);
-
-    let mut header = row![
-        icon_button(
-            Icon::SidebarRight,
-            "Focus notes list",
-            14,
-            palette,
-            ButtonKind::Ghost,
-            None,
-        ),
-        title,
-        icon_button(
-            Icon::Pin,
-            if pinned { "Unpin note" } else { "Pin note" },
-            14,
-            palette,
-            if pinned {
-                ButtonKind::Active
-            } else {
-                ButtonKind::Ghost
-            },
-            note_id.as_ref().map(|id| Message::TogglePin(id.clone())),
-        ),
-        icon_button(
-            Icon::Sticky,
-            "Open in sticky window",
-            14,
-            palette,
-            ButtonKind::Ghost,
-            note_id.as_ref().map(|id| Message::OpenSticky(id.clone())),
-        ),
-        icon_button(
-            Icon::Save,
-            "Save now (Ctrl+S)",
-            14,
-            palette,
-            ButtonKind::Ghost,
-            Some(Message::SaveNow),
-        ),
-    ]
-    .spacing(5)
-    .align_y(Alignment::Center)
-    .padding(pad(10, 12, 6, 12));
-
-    if note_id.is_some() {
-        header = header.push(icon_button(
-            Icon::Copy,
-            "Duplicate note",
-            14,
-            palette,
-            ButtonKind::Ghost,
-            note_id.as_ref().map(|id| Message::Duplicate(id.clone())),
-        ));
-        header = header.push(icon_button(
-            Icon::Archive,
-            "Archive note",
-            14,
-            palette,
-            ButtonKind::Ghost,
-            note_id.as_ref().map(|id| Message::ArchiveNote(id.clone())),
-        ));
-        header = header.push(icon_button(
-            Icon::Trash,
-            "Move to trash",
-            14,
-            palette,
-            ButtonKind::Danger,
-            note_id.as_ref().map(|id| Message::TrashNote(id.clone())),
-        ));
-    }
-
-    let mut body = column![].spacing(6).width(Length::Fill);
-    body = body.push(header);
-    body = body.push(container(formatting(palette, editor, None)).padding([0, 12]));
-    body = body.push(
-        container(color_selector(
-            palette,
-            &editor.color,
-            Message::ColorChanged,
+    let Some(note_id) = note_id else {
+        return container(empty_state(
+            &theme,
+            Icon::Note,
+            "Select a note",
+            "Choose a note from the list or create a new one to start writing.",
+            Some(
+                button(&theme, "New note")
+                    .icon(Icon::Add)
+                    .variant(ButtonVariant::Primary)
+                    .on_press(Message::NewNote)
+                    .into(),
+            ),
         ))
-        .padding(pad(0, 12, 4, 12)),
+        .width(Length::FillPortion(2))
+        .height(Length::Fill)
+        .style({
+            let page_theme = theme.clone();
+            move |_iced_theme| softfern_core::ui::styles::page(&page_theme)
+        })
+        .into();
+    };
+
+    let pinned = state.note(&note_id).is_some_and(|note| note.pinned);
+
+    let title = text_input(&theme, "Untitled note", &editor.title)
+        .font(theme.typography.semibold)
+        .size(theme.font_size(TextRole::Title))
+        .on_input(Message::TitleEdited)
+        .width(Length::Fill);
+
+    let actions = row![
+        title,
+        icon_button(&theme, Icon::Star)
+            .tooltip(if pinned { "Unpin note" } else { "Pin note" })
+            .variant(if pinned {
+                ButtonVariant::Secondary
+            } else {
+                ButtonVariant::Ghost
+            })
+            .on_press(Message::TogglePin(note_id.clone())),
+        icon_button(&theme, Icon::ExternalLink)
+            .tooltip("Open in sticky window")
+            .on_press(Message::OpenSticky(note_id.clone())),
+        icon_button(&theme, Icon::Save)
+            .tooltip("Save now (Ctrl+S)")
+            .on_press(Message::SaveNow),
+        icon_button(&theme, Icon::Copy)
+            .tooltip("Duplicate note")
+            .on_press(Message::Duplicate(note_id.clone())),
+        icon_button(&theme, Icon::Archive)
+            .tooltip("Archive note")
+            .on_press(Message::ArchiveNote(note_id.clone())),
+        icon_button(&theme, Icon::Trash)
+            .tooltip("Move to trash")
+            .variant(ButtonVariant::Danger)
+            .on_press(Message::TrashNote(note_id.clone())),
+    ]
+    .spacing(theme.space(Space::Xs))
+    .align_y(Alignment::Center);
+
+    let header = toolbar(&theme, actions);
+
+    let mut body = column![]
+        .spacing(theme.space(Space::Sm))
+        .width(Length::Fill);
+    body = body.push(header);
+    body = body.push(formatting(&theme, editor, None));
+    body = body.push(
+        container(color_selector(&theme, &editor.color, Message::ColorChanged))
+            .padding(iced::Padding::from([0.0, theme.space(Space::Sm)])),
     );
 
     if editor.find_visible {
         body = body.push(
-            container(
-                row![
-                    text_input("Find", &editor.find)
-                        .on_input(Message::FindChanged)
-                        .padding(6)
-                        .size(12),
-                    text_input("Replace", &editor.replace)
-                        .on_input(Message::ReplaceChanged)
-                        .padding(6)
-                        .size(12),
-                    icon_button(
-                        Icon::Check,
-                        "Replace all",
-                        14,
-                        palette,
-                        ButtonKind::Secondary,
-                        Some(Message::ReplaceAll)
-                    ),
-                    icon_button(
-                        Icon::Close,
-                        "Close find and replace",
-                        14,
-                        palette,
-                        ButtonKind::Ghost,
-                        Some(Message::ToggleFindReplace)
-                    ),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
-            )
-            .padding([0, 12]),
+            row![
+                text_input(&theme, "Find", &editor.find)
+                    .on_input(Message::FindChanged)
+                    .width(Length::Fill),
+                text_input(&theme, "Replace", &editor.replace)
+                    .on_input(Message::ReplaceChanged)
+                    .width(Length::Fill),
+                icon_button(&theme, Icon::CheckCircle)
+                    .tooltip("Replace all")
+                    .variant(ButtonVariant::Secondary)
+                    .on_press(Message::ReplaceAll),
+                icon_button(&theme, Icon::Close)
+                    .tooltip("Close find and replace")
+                    .on_press(Message::ToggleFindReplace),
+            ]
+            .spacing(theme.space(Space::Xs))
+            .align_y(Alignment::Center),
         );
     }
 
@@ -186,7 +205,7 @@ fn editor_pane(state: &crate::app::AppState) -> Element<'_, Message> {
                 markdown::view(&state.preview_items, state.iced_theme())
                     .map(Message::LinkClicked),
             )
-            .padding([12, 16])
+            .padding(theme.space(Space::Md))
             .width(Length::Fill),
         )
         .height(Length::Fill)
@@ -206,22 +225,22 @@ fn editor_pane(state: &crate::app::AppState) -> Element<'_, Message> {
             .size(f32::from(state.config.editor.font_size))
             .line_height(iced::Pixels(line_height))
             .wrapping(wrapping)
-            .padding([10, 14])
+            .padding(theme.space(Space::Md))
             .height(Length::Fill)
             .style(move |_theme, _status| iced::widget::text_editor::Style {
-                background: iced::Background::Color(palette.surface),
-                border: iced::Border::default(),
+                background: Background::Color(palette.surface),
+                border: Border::default(),
                 value: palette.text,
                 selection: iced::Color {
                     a: 0.25,
                     ..palette.accent
                 },
-                placeholder: palette.muted,
+                placeholder: palette.text_muted,
             })
             .into()
     };
 
-    body = body.push(container(text_area).height(Length::Fill).padding([0, 8]));
+    body = body.push(container(text_area).height(Length::Fill));
 
     let counts = {
         let mut parts = Vec::new();
@@ -231,69 +250,41 @@ fn editor_pane(state: &crate::app::AppState) -> Element<'_, Message> {
         if state.config.editor.show_char_count {
             parts.push(format!("{} characters", editor.chars()));
         }
-        parts.join("  -  ")
+        parts.join("  ·  ")
     };
     let modified = state
-        .note(editor.note_id.as_deref().unwrap_or(""))
+        .note(&note_id)
         .map(|note| format_full(note.updated_at))
         .unwrap_or_default();
+    let save_status = state.autosave.status.label();
+    let save_color = if matches!(
+        state.autosave.status,
+        crate::services::autosave::SaveStatus::Error(_)
+    ) {
+        palette.danger
+    } else {
+        palette.text_muted
+    };
 
-    let footer = row![
-        text(counts).size(11).color(palette.muted),
-        iced::widget::Space::new().width(Length::Fill),
-        text(modified).size(11).color(palette.muted),
-        text(state.autosave.status.label()).size(11).color(
-            if matches!(
-                state.autosave.status,
-                crate::services::autosave::SaveStatus::Error(_)
-            ) {
-                palette.danger
-            } else {
-                palette.muted
-            }
-        ),
-    ]
-    .spacing(10)
-    .align_y(Alignment::Center)
-    .padding([6, 14]);
-    body = body.push(footer);
+    body = body.push(
+        row![
+            text::caption(&theme, counts),
+            iced::widget::Space::new().width(Length::Fill),
+            text::caption(&theme, modified),
+            text::caption(&theme, save_status).color(save_color),
+        ]
+        .spacing(theme.space(Space::Md))
+        .align_y(Alignment::Center)
+        .padding(iced::Padding::from([theme.space(Space::Xs), 0.0])),
+    );
 
     container(body)
         .width(Length::FillPortion(2))
         .height(Length::Fill)
-        .style(move |_theme| iced::widget::container::Style {
-            background: Some(iced::Background::Color(palette.background)),
-            ..iced::widget::container::Style::default()
+        .padding(theme.space(Space::Md))
+        .style({
+            let page_theme = theme.clone();
+            move |_iced_theme| softfern_core::ui::styles::page(&page_theme)
         })
         .into()
-}
-
-fn toast_view(palette: crate::themes::AppPalette, message: &str) -> Element<'_, Message> {
-    container(
-        row![
-            icon_button(
-                Icon::Close,
-                "Dismiss message",
-                13,
-                palette,
-                ButtonKind::Ghost,
-                Some(Message::DismissToast),
-            ),
-            text(message).size(12).color(palette.text),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
-    )
-    .padding([8, 12])
-    .style(move |_theme| iced::widget::container::Style {
-        background: Some(iced::Background::Color(palette.elevated)),
-        border: iced::Border {
-            color: palette.border,
-            width: 1.0,
-            radius: 8.0.into(),
-        },
-        ..iced::widget::container::Style::default()
-    })
-    .width(360)
-    .into()
 }

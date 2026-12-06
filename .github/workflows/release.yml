@@ -4,9 +4,14 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  MACOSX_DEPLOYMENT_TARGET: "12.0"
 
 jobs:
   build:
@@ -22,9 +27,12 @@ jobs:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             name: linux-x86_64
-          - os: macos-latest
+          - os: macos-14
             target: aarch64-apple-darwin
             name: macos-aarch64
+          - os: macos-14
+            target: x86_64-apple-darwin
+            name: macos-x86_64
 
     steps:
       - uses: actions/checkout@v4
@@ -34,78 +42,223 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - name: Install Linux tray dependencies
+      - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libayatana-appindicator3-dev libxdo-dev libxkbcommon-dev libwayland-dev
+          sudo apt-get install -y \
+            libgtk-3-dev libayatana-appindicator3-dev libxdo-dev \
+            libxkbcommon-dev libwayland-dev librsvg2-bin
 
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
 
+      - name: Resolve release version
+        id: version
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+          echo "Resolved version: $version"
+
       - name: Build
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --release --locked --target ${{ matrix.target }}
 
       - name: Package Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item "target/${{ matrix.target }}/release/softfern-notes.exe" dist/
-          Compress-Archive -Path dist/softfern-notes.exe -DestinationPath "dist/softfern-notes-${{ matrix.name }}.zip"
-          Get-FileHash -Algorithm SHA256 "dist/softfern-notes-${{ matrix.name }}.zip" | ForEach-Object { "$($_.Hash.ToLower())  softfern-notes-${{ matrix.name }}.zip" } | Out-File -Encoding ascii "dist/softfern-notes-${{ matrix.name }}.sha256"
-          Get-FileHash -Algorithm SHA256 dist/softfern-notes.exe | ForEach-Object { "$($_.Hash.ToLower())  softfern-notes.exe" } | Out-File -Encoding ascii "dist/softfern-notes-exe.sha256"
+          $version = "${{ steps.version.outputs.value }}"
+          $env:SOFTFERN_VERSION = $version
+          $exe = "target/${{ matrix.target }}/release/softfern-notes.exe"
+          $env:SOFTFERN_EXE = (Resolve-Path $exe).Path
+
+          New-Item -ItemType Directory -Force -Path dist/portable | Out-Null
+          Copy-Item $exe "dist/softfern-notes-windows-x86_64.exe"
+          Copy-Item $exe "dist/portable/softfern-notes.exe"
+          Copy-Item LICENSE,README.md,THIRD_PARTY_LICENSES.md,assets/logo/softfern-notes.svg dist/portable/
+          Compress-Archive -Path "dist/portable/*" -DestinationPath "dist/softfern-notes-windows-x86_64-portable.zip" -Force
+
+          choco install innosetup --no-progress -y
+          $isccCandidates = @(
+            (Get-Command iscc -ErrorAction SilentlyContinue).Source,
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { $_ -and (Test-Path $_) }
+          $isccPath = $isccCandidates | Select-Object -First 1
+          if (-not $isccPath) { throw "Inno Setup compiler was not found" }
+          & $isccPath "installer/softfern-notes.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $files = @(
+            "dist/softfern-notes-windows-x86_64.exe",
+            "dist/softfern-notes-windows-x86_64-portable.zip",
+            "dist/softfern-notes-windows-x86_64-setup.exe"
+          )
+          $lines = foreach ($file in $files) {
+            $hash = (Get-FileHash -Algorithm SHA256 $file).Hash.ToLower()
+            "$hash  $(Split-Path $file -Leaf)"
+          }
+          $lines | Out-File -Encoding ascii "dist/softfern-notes-windows-x86_64.sha256"
 
       - name: Package Linux
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          mkdir -p dist
-          cp "target/${{ matrix.target }}/release/softfern-notes" dist/
-          cp LICENSE README.md THIRD_PARTY_LICENSES.md assets/logo/softfern-notes.svg dist/
-          tar -czf "dist/softfern-notes-${{ matrix.name }}.tar.gz" -C dist softfern-notes LICENSE README.md THIRD_PARTY_LICENSES.md softfern-notes.svg
-          (cd dist && sha256sum "softfern-notes-${{ matrix.name }}.tar.gz" > "softfern-notes-${{ matrix.name }}.sha256")
+          version="${{ steps.version.outputs.value }}"
+          mkdir -p dist/package dist/AppDir/usr/bin
+          mkdir -p dist/AppDir/usr/share/applications
+          mkdir -p dist/AppDir/usr/share/icons/hicolor/256x256/apps
+
+          cp "target/${{ matrix.target }}/release/softfern-notes" dist/package/
+          cp LICENSE README.md THIRD_PARTY_LICENSES.md assets/logo/softfern-notes.svg dist/package/
+          tar -czf "dist/softfern-notes-linux-x86_64.tar.gz" -C dist/package .
+
+          cp "target/${{ matrix.target }}/release/softfern-notes" dist/AppDir/usr/bin/softfern-notes
+          rsvg-convert -w 256 -h 256 assets/logo/softfern-notes.svg -o dist/AppDir/softfern-notes.png
+          cp dist/AppDir/softfern-notes.png dist/AppDir/usr/share/icons/hicolor/256x256/apps/softfern-notes.png
+          cat > dist/AppDir/softfern-notes.desktop <<EOF
+          [Desktop Entry]
+          Name=Softfern Notes
+          Comment=Simple software for everyone.
+          Exec=softfern-notes
+          Icon=softfern-notes
+          Type=Application
+          Categories=Office;Utility;
+          Terminal=false
+          StartupWMClass=softfern-notes
+          X-AppImage-Version=${version}
+          EOF
+          cp dist/AppDir/softfern-notes.desktop dist/AppDir/usr/share/applications/
+
+          curl -fsSL \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" \
+            -o dist/appimagetool
+          chmod +x dist/appimagetool
+          ARCH=x86_64 dist/appimagetool --appimage-extract-and-run \
+            dist/AppDir "dist/softfern-notes-linux-x86_64.AppImage"
+
+          (cd dist && sha256sum \
+            "softfern-notes-linux-x86_64.tar.gz" \
+            "softfern-notes-linux-x86_64.AppImage" \
+            > "softfern-notes-linux-x86_64.sha256")
 
       - name: Package macOS
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          mkdir -p dist/Softfern\ Notes.app/Contents/MacOS
-          cp "target/${{ matrix.target }}/release/softfern-notes" "dist/Softfern Notes.app/Contents/MacOS/softfern-notes"
-          cp assets/logo/softfern-notes.svg dist/
-          cat > "dist/Softfern Notes.app/Contents/Info.plist" <<'EOF'
+          version="${{ steps.version.outputs.value }}"
+          app="Softfern Notes.app"
+          rm -rf "dist/$app" dist/icon.iconset
+          mkdir -p "dist/$app/Contents/MacOS" "dist/$app/Contents/Resources"
+          mkdir -p dist/icon.iconset
+
+          cp "target/${{ matrix.target }}/release/softfern-notes" "dist/$app/Contents/MacOS/softfern-notes"
+          cp assets/logo/softfern-notes.png "dist/$app/Contents/Resources/softfern-notes.png"
+          cp LICENSE README.md THIRD_PARTY_LICENSES.md "dist/$app/Contents/Resources/"
+
+          for size in 16 32 128 256 512; do
+            double=$((size * 2))
+            sips -z "$size" "$size" assets/logo/softfern-notes.png \
+              --out "dist/icon.iconset/icon_${size}x${size}.png" >/dev/null
+            sips -z "$double" "$double" assets/logo/softfern-notes.png \
+              --out "dist/icon.iconset/icon_${size}x${size}@2x.png" >/dev/null
+          done
+          iconutil -c icns dist/icon.iconset -o "dist/$app/Contents/Resources/softfern-notes.icns"
+
+          cat > "dist/$app/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict>
+          <plist version="1.0">
+          <dict>
             <key>CFBundleName</key><string>Softfern Notes</string>
-            <key>CFBundleIdentifier</key><string>org.softfern.notes</string>
+            <key>CFBundleDisplayName</key><string>Softfern Notes</string>
+            <key>CFBundleIdentifier</key><string>com.softfern.notes</string>
             <key>CFBundleExecutable</key><string>softfern-notes</string>
-            <key>CFBundleVersion</key><string>1.0</string>
-          </dict></plist>
+            <key>CFBundleIconFile</key><string>softfern-notes.icns</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundleShortVersionString</key><string>${version}</string>
+            <key>CFBundleVersion</key><string>${version}</string>
+            <key>LSMinimumSystemVersion</key><string>12.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
           EOF
-          (cd dist && zip -qry "softfern-notes-${{ matrix.name }}.app.zip" "Softfern Notes.app")
-          (cd dist && shasum -a 256 "softfern-notes-${{ matrix.name }}.app.zip" > "softfern-notes-${{ matrix.name }}.sha256")
+
+          codesign --force --deep --sign - "dist/$app"
+          (cd dist && zip -qry "softfern-notes-${{ matrix.name }}.app.zip" "$app")
+          (cd dist && shasum -a 256 "softfern-notes-${{ matrix.name }}.app.zip" \
+            > "softfern-notes-${{ matrix.name }}.sha256")
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: softfern-${{ matrix.name }}
-          path: dist/*
+          path: |
+            dist/softfern-notes-windows-x86_64.exe
+            dist/softfern-notes-windows-x86_64-portable.zip
+            dist/softfern-notes-windows-x86_64-setup.exe
+            dist/softfern-notes-windows-x86_64.sha256
+            dist/softfern-notes-linux-x86_64.tar.gz
+            dist/softfern-notes-linux-x86_64.AppImage
+            dist/softfern-notes-linux-x86_64.sha256
+            dist/softfern-notes-macos-aarch64.app.zip
+            dist/softfern-notes-macos-aarch64.sha256
+            dist/softfern-notes-macos-x86_64.app.zip
+            dist/softfern-notes-macos-x86_64.sha256
+          if-no-files-found: error
 
   release:
     name: Publish release
     needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
 
+      - name: Prepare release metadata
+        id: meta
+        shell: bash
+        run: |
+          if [ "${GITHUB_REF_NAME}" = "v0.1.0" ]; then
+            echo "name=v0.1.0 - Initial Release" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -f "docs/release-notes/${GITHUB_REF_NAME}.md" ]; then
+            cp "docs/release-notes/${GITHUB_REF_NAME}.md" release-notes.md
+          else
+            printf '# %s\n\nSee the attached packages and checksum files.\n' "${GITHUB_REF_NAME}" > release-notes.md
+          fi
+
+      - name: Ensure the release does not already exist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            echo "Release ${GITHUB_REF_NAME} already exists; refusing to overwrite it." >&2
+            exit 1
+          fi
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          name: ${{ steps.meta.outputs.name }}
+          body_path: release-notes.md
           files: artifacts/*
-          generate_release_notes: true
-          fail_on_unmatched_files: false
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: false
+          make_latest: true

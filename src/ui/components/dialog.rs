@@ -1,15 +1,19 @@
-//! Modal dialogs. Nothing here is decorative: every dialog changes state.
+//! Modal dialogs built from Softfern UI panels, inputs, and buttons.
 
-use iced::widget::{button, column, container, row, scrollable, text, text_input};
+use iced::widget::{column, row, scrollable};
 use iced::{Alignment, Element, Length};
+use softfern_core::ui::theme::{ControlSize, Space};
+use softfern_core::ui::{
+    ButtonVariant, button, dialog as softfern_dialog, error_message, text, text_input,
+};
 
-use super::button::label_button;
 use crate::app::{DialogKind, Message};
-use crate::themes::{ButtonKind, button_style};
+use crate::ui::components::toolbar::color_selector;
 
 pub fn view(state: &crate::app::AppState) -> Option<Element<'_, Message>> {
     let dialog = state.dialog.as_ref()?;
-    let palette = state.palette();
+    let theme = state.theme();
+    let palette = theme.ui_palette();
     let (title, body, has_input, confirm_label, destructive) = match &dialog.kind {
         DialogKind::ConfirmDelete { permanent, .. } => (
             if *permanent {
@@ -112,13 +116,9 @@ pub fn view(state: &crate::app::AppState) -> Option<Element<'_, Message>> {
         ),
     };
 
-    let mut content = column![
-        text(title).size(15),
-        text(body).size(12).color(palette.muted)
-    ]
-    .spacing(8)
-    .width(Length::Fixed(400.0))
-    .padding(18);
+    let mut content = column![text::body(&theme, body).color(palette.text_secondary),]
+        .spacing(theme.space(Space::Md))
+        .width(Length::Fill);
 
     if has_input {
         let placeholder = match dialog.kind {
@@ -127,98 +127,79 @@ pub fn view(state: &crate::app::AppState) -> Option<Element<'_, Message>> {
             _ => "Name",
         };
         content = content.push(
-            text_input(placeholder, &dialog.value)
+            text_input(&theme, placeholder, &dialog.value)
                 .on_input(Message::DialogValue)
-                .padding(8)
-                .size(13)
-                .style(move |_theme, status| {
-                    crate::themes::text_input_style(
-                        palette,
-                        matches!(
-                            status,
-                            iced::widget::text_input::Status::Focused { .. }
-                        ),
-                    )
-                }),
+                .width(Length::Fill),
         );
     }
 
     match &dialog.kind {
         DialogKind::ManageFolder { id, .. } => {
-            content = content.push(crate::ui::components::toolbar::color_selector(
-                palette,
+            content = content.push(color_selector(
+                &theme,
                 &dialog.secondary,
                 Message::DialogColor,
             ));
             content = content.push(
                 row![
-                    text("Colour hex").size(11).color(palette.muted).width(90),
-                    text_input("#3F7D5A", &dialog.secondary)
+                    text::caption(&theme, "Hex colour"),
+                    text_input(&theme, "#2F7044", &dialog.secondary)
                         .on_input(Message::DialogColor)
-                        .padding(6)
-                        .size(12),
+                        .width(Length::Fill),
                 ]
-                .spacing(8)
+                .spacing(theme.space(Space::Sm))
                 .align_y(Alignment::Center),
             );
-            content = content.push(label_button(
-                "Delete folder",
-                None,
-                palette,
-                ButtonKind::Danger,
-                Some(Message::DeleteFolder(id.clone())),
-            ));
+            content = content.push(
+                button(&theme, "Delete folder")
+                    .icon(softfern_core::icons::Icon::Trash)
+                    .variant(ButtonVariant::Danger)
+                    .on_press(Message::DeleteFolder(id.clone())),
+            );
         }
         DialogKind::ManageTag { id, .. } => {
-            content = content.push(crate::ui::components::toolbar::color_selector(
-                palette,
+            content = content.push(color_selector(
+                &theme,
                 &dialog.secondary,
                 Message::DialogColor,
             ));
             content = content.push(
                 row![
-                    text("Colour hex").size(11).color(palette.muted).width(90),
-                    text_input("#3F7D5A", &dialog.secondary)
+                    text::caption(&theme, "Hex colour"),
+                    text_input(&theme, "#2F7044", &dialog.secondary)
                         .on_input(Message::DialogColor)
-                        .padding(6)
-                        .size(12),
+                        .width(Length::Fill),
                 ]
-                .spacing(8)
+                .spacing(theme.space(Space::Sm))
                 .align_y(Alignment::Center),
             );
-            content = content.push(label_button(
-                "Delete tag",
-                None,
-                palette,
-                ButtonKind::Danger,
-                Some(Message::DeleteTag(id.clone())),
-            ));
+            content = content.push(
+                button(&theme, "Delete tag")
+                    .icon(softfern_core::icons::Icon::Trash)
+                    .variant(ButtonVariant::Danger)
+                    .on_press(Message::DeleteTag(id.clone())),
+            );
         }
         _ => {}
     }
 
     if let DialogKind::RestoreBackup { file } = &dialog.kind {
-        let mut list =
-            column![text("Available backups").size(11).color(palette.muted)].spacing(3);
+        let mut list = column![text::caption(&theme, "Available backups")]
+            .spacing(theme.space(Space::Xs));
         for info in &state.backups {
             let active = &info.file == file;
             list = list.push(
                 button(
-                    text(format!("{}  -  {} KB", info.file, info.bytes / 1024)).size(11),
+                    &theme,
+                    format!("{}  ·  {} KB", info.file, info.bytes / 1024),
                 )
-                .padding([4, 6])
-                .style(move |_theme, _status| {
-                    button_style(
-                        palette,
-                        if active {
-                            ButtonKind::Active
-                        } else {
-                            ButtonKind::Ghost
-                        },
-                        iced::widget::button::Status::Active,
-                        4.0,
-                    )
+                .variant(if active {
+                    ButtonVariant::Secondary
+                } else {
+                    ButtonVariant::Ghost
                 })
+                .size(ControlSize::Small)
+                .width(Length::Fill)
                 .on_press(Message::OpenDialog(
                     DialogKind::RestoreBackup {
                         file: info.file.clone(),
@@ -226,77 +207,40 @@ pub fn view(state: &crate::app::AppState) -> Option<Element<'_, Message>> {
                 )),
             );
         }
-        content = content.push(scrollable(list).height(180));
+        content = content.push(scrollable(list).height(180.0));
     }
 
     if let Some(error) = &dialog.error {
-        content = content.push(
-            row![
-                super::icon::view::<Message>(
-                    crate::ui::components::icon::Icon::Alert,
-                    14,
-                    palette.danger
-                ),
-                text(error).size(12).color(palette.danger),
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center),
-        );
+        content = content.push(error_message(
+            &theme,
+            "Could not complete this action",
+            error.clone(),
+            None,
+        ));
     }
 
-    let actions = row![
-        iced::widget::Space::new().width(Length::Fill),
-        label_button(
-            "Cancel",
-            None,
-            palette,
-            ButtonKind::Secondary,
-            Some(Message::DialogCancel)
-        ),
-        label_button(
-            confirm_label,
-            None,
-            palette,
-            if destructive {
-                ButtonKind::Danger
-            } else {
-                ButtonKind::Primary
-            },
-            Some(Message::DialogConfirm),
-        ),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
-    content = content.push(actions);
+    content = content.push(
+        row![
+            iced::widget::Space::new().width(Length::Fill),
+            button(&theme, "Cancel")
+                .variant(ButtonVariant::Secondary)
+                .on_press(Message::DialogCancel),
+            button(&theme, confirm_label)
+                .variant(if destructive {
+                    ButtonVariant::Danger
+                } else {
+                    ButtonVariant::Primary
+                })
+                .on_press(Message::DialogConfirm),
+        ]
+        .spacing(theme.space(Space::Sm))
+        .align_y(Alignment::Center),
+    );
 
-    let card = container(content)
-        .style(move |_theme| iced::widget::container::Style {
-            text_color: None,
-            background: Some(iced::Background::Color(palette.surface)),
-            border: iced::Border {
-                color: palette.border,
-                width: 1.0,
-                radius: 9.0.into(),
-            },
-            shadow: iced::Shadow::default(),
-            snap: true,
-        })
-        .max_width(440);
-
-    Some(
-        container(card)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill)
-            .style(move |_theme| iced::widget::container::Style {
-                text_color: None,
-                background: Some(iced::Background::Color(iced::Color {
-                    a: 0.45,
-                    ..palette.background
-                })),
-                ..iced::widget::container::Style::default()
-            })
-            .into(),
-    )
+    Some(softfern_dialog(
+        &theme,
+        title.to_owned(),
+        content,
+        Some(Message::DialogCancel),
+    ))
 }

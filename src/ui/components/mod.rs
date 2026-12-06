@@ -1,6 +1,5 @@
-pub mod button;
 pub mod dialog;
-pub mod icon;
+pub mod empty_state;
 pub mod note_card;
 pub mod sidebar;
 pub mod toolbar;

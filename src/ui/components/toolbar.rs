@@ -1,20 +1,22 @@
 //! Compact formatting toolbar shared by the main editor and sticky windows.
 
-use iced::widget::{container, row, text};
-use iced::{Element, Length};
+use iced::widget::{button as iced_button, container, row};
+use iced::{Background, Border, Element, Length, Shadow};
+use softfern_core::icons::Icon;
+use softfern_core::ui::theme::{
+    ControlSize, RadiusToken, Space, Theme, mix, readable_text,
+};
+use softfern_core::ui::{ButtonVariant, button, icon_button, text, toolbar, tooltip};
 
-use super::button::icon_button;
-use super::icon::Icon;
 use crate::app::{FormatAction, Message};
 use crate::config::parse_color;
-use crate::themes::{AppPalette, ButtonKind, flat_style};
 
 const NOTE_COLORS: &[&str] = &[
     "#F1F5EC", "#FDF3D8", "#FCE4DE", "#E4EEF8", "#EFE5F5", "#F4F4F4",
 ];
 
 pub fn formatting<'a>(
-    palette: AppPalette,
+    theme: &Theme,
     editor: &crate::app::EditorState,
     sticky_id: Option<&'a str>,
 ) -> Element<'a, Message> {
@@ -32,145 +34,157 @@ pub fn formatting<'a>(
         }
     };
 
-    let mut tools = row![].spacing(2).align_y(iced::Alignment::Center);
+    let mut tools = row![]
+        .spacing(theme.space(Space::Xs))
+        .align_y(iced::Alignment::Center);
 
     tools = tools
-        .push(icon_button(
-            Icon::Undo,
-            "Undo (Ctrl+Z)",
-            14,
-            palette,
-            ButtonKind::Ghost,
-            Some(wrap(FormatAction::Undo)),
-        ))
-        .push(icon_button(
-            Icon::Redo,
-            "Redo (Ctrl+Y)",
-            14,
-            palette,
-            ButtonKind::Ghost,
-            Some(wrap(FormatAction::Redo)),
-        ))
-        .push(separator(palette))
-        .push(icon_button(
-            Icon::Bold,
+        .push(
+            icon_button(theme, Icon::Undo)
+                .tooltip("Undo (Ctrl+Z)")
+                .size(ControlSize::Small)
+                .variant(ButtonVariant::Ghost)
+                .on_press(wrap(FormatAction::Undo)),
+        )
+        .push(
+            icon_button(theme, Icon::Redo)
+                .tooltip("Redo (Ctrl+Y)")
+                .size(ControlSize::Small)
+                .variant(ButtonVariant::Ghost)
+                .on_press(wrap(FormatAction::Redo)),
+        )
+        .push(separator(theme))
+        .push(tooltip(
+            theme,
+            button(theme, "B")
+                .variant(ButtonVariant::Ghost)
+                .size(ControlSize::Small)
+                .on_press(wrap(FormatAction::Bold)),
             "Bold (Ctrl+B)",
-            14,
-            palette,
-            ButtonKind::Ghost,
-            Some(wrap(FormatAction::Bold)),
+            None,
         ))
-        .push(icon_button(
-            Icon::Italic,
+        .push(tooltip(
+            theme,
+            button(theme, "I")
+                .variant(ButtonVariant::Ghost)
+                .size(ControlSize::Small)
+                .on_press(wrap(FormatAction::Italic)),
             "Italic (Ctrl+I)",
-            14,
-            palette,
-            ButtonKind::Ghost,
-            Some(wrap(FormatAction::Italic)),
+            None,
         ))
-        .push(icon_button(
-            Icon::Checklist,
-            "Checklist",
-            14,
-            palette,
-            ButtonKind::Ghost,
-            Some(wrap(FormatAction::Checklist)),
-        ))
-        .push(separator(palette))
-        .push(icon_button(
-            Icon::Search,
-            "Find and replace (Ctrl+H)",
-            14,
-            palette,
-            ButtonKind::Ghost,
-            Some(Message::ToggleFindReplace),
-        ))
-        .push(icon_button(
-            if editor.preview {
-                Icon::HidePreview
-            } else {
-                Icon::Preview
-            },
-            "Toggle Markdown preview",
-            14,
-            palette,
-            if editor.preview {
-                ButtonKind::Active
-            } else {
-                ButtonKind::Ghost
-            },
-            Some(match sticky_id {
-                Some(id) => Message::StickyPreview(id.to_owned()),
-                None => Message::TogglePreview,
-            }),
-        ));
+        .push(
+            icon_button(theme, Icon::CheckSquare)
+                .tooltip("Checklist")
+                .size(ControlSize::Small)
+                .variant(ButtonVariant::Ghost)
+                .on_press(wrap(FormatAction::Checklist)),
+        )
+        .push(separator(theme));
 
-    container(tools)
-        .padding([4, 6])
-        .width(Length::Fill)
-        .style(move |_theme| iced::widget::container::Style {
-            background: Some(iced::Background::Color(palette.elevated)),
-            border: iced::Border {
-                color: palette.border,
-                width: 1.0,
-                radius: 6.0.into(),
+    if sticky_id.is_none() {
+        tools = tools.push(
+            icon_button(theme, Icon::Search)
+                .tooltip("Find and replace (Ctrl+H)")
+                .size(ControlSize::Small)
+                .variant(ButtonVariant::Ghost)
+                .on_press(Message::ToggleFindReplace),
+        );
+    }
+
+    tools = tools.push(
+        icon_button(
+            theme,
+            if editor.preview {
+                Icon::ViewOff
+            } else {
+                Icon::Eye
             },
-            ..iced::widget::container::Style::default()
+        )
+        .tooltip("Toggle Markdown preview")
+        .size(ControlSize::Small)
+        .variant(if editor.preview {
+            ButtonVariant::Secondary
+        } else {
+            ButtonVariant::Ghost
         })
-        .into()
+        .on_press(match sticky_id {
+            Some(id) => Message::StickyPreview(id.to_owned()),
+            None => Message::TogglePreview,
+        }),
+    );
+
+    toolbar(theme, tools).into()
 }
 
-fn separator(palette: AppPalette) -> Element<'static, Message> {
+fn separator<'a>(theme: &Theme) -> Element<'a, Message> {
     container(iced::widget::Space::new().width(1).height(16))
-        .style(move |_theme| flat_style(palette.border, 1.0))
+        .style({
+            let color = theme.ui_palette().border;
+            move |_iced_theme| iced::widget::container::Style {
+                background: Some(Background::Color(color)),
+                ..iced::widget::container::Style::default()
+            }
+        })
         .into()
 }
 
 /// Six understated note colours. The active swatch is marked with a check.
 pub fn color_selector<'a>(
-    palette: AppPalette,
+    theme: &Theme,
     current: &str,
     on_pick: impl Fn(String) -> Message + 'a,
 ) -> Element<'a, Message> {
-    let mut row = row![text("Color").size(11).color(palette.muted)]
-        .spacing(4)
+    let mut swatches = row![text::caption(theme, "Color")]
+        .spacing(theme.space(Space::Xs))
         .align_y(iced::Alignment::Center);
+
     for color in NOTE_COLORS {
+        let swatch = parse_color(color);
         let active = current.eq_ignore_ascii_case(color);
         let check: Element<'_, Message> = if active {
-            iced::widget::text("+")
-                .size(10)
-                .color(iced::Color::WHITE)
-                .into()
+            Icon::CheckCircle.view::<Message>(12.0, readable_text(swatch))
         } else {
-            iced::widget::Space::new().width(16).height(16).into()
+            iced::widget::Space::new().width(12).height(12).into()
         };
-        let swatch = iced::widget::button(
+        let theme_for_style = theme.clone();
+        let control = iced_button(
             container(check)
                 .width(18)
                 .height(18)
                 .center_x(Length::Fixed(18.0))
-                .center_y(Length::Fixed(18.0))
-                .style(move |_theme| flat_style(parse_color(color), 9.0)),
+                .center_y(Length::Fixed(18.0)),
         )
         .padding(0)
-        .style(move |_theme, _status| iced::widget::button::Style {
-            background: None,
-            text_color: iced::Color::WHITE,
-            border: iced::Border {
-                color: if active {
-                    palette.accent
+        .style(move |_iced_theme, status| {
+            let palette = theme_for_style.ui_palette();
+            let hovered = matches!(
+                status,
+                iced::widget::button::Status::Hovered
+                    | iced::widget::button::Status::Pressed
+            );
+            iced::widget::button::Style {
+                background: Some(Background::Color(if hovered {
+                    mix(swatch, palette.text, 0.08)
                 } else {
-                    palette.border
+                    swatch
+                })),
+                text_color: readable_text(swatch),
+                border: Border {
+                    color: if active {
+                        palette.accent
+                    } else {
+                        palette.border_strong
+                    },
+                    width: if active { 2.0 } else { 1.0 },
+                    radius: theme_for_style.radius(RadiusToken::Pill).into(),
                 },
-                width: 1.0,
-                radius: 9.0.into(),
-            },
-            shadow: iced::Shadow::default(),
-            snap: true,
+                shadow: Shadow::default(),
+                snap: true,
+            }
         })
         .on_press(on_pick((*color).to_owned()));
-        row = row.push(swatch);
+        swatches = swatches.push(control);
     }
-    row.into()
+
+    swatches.into()
 }

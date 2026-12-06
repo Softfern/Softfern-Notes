@@ -1,14 +1,14 @@
-//! A detached sticky note window.
+//! A detached sticky note window built from Softfern UI controls.
 
-use iced::widget::{column, container, row, scrollable, text, text_editor, text_input};
-use iced::{Alignment, Element, Length, Point, Size, window};
+use iced::widget::{column, container, row, scrollable, text as iced_text, text_editor};
+use iced::{Alignment, Background, Border, Color, Element, Length, Point, Size, window};
+use softfern_core::icons::Icon;
+use softfern_core::ui::theme::{ControlSize, RadiusToken, Space, mix, readable_text};
+use softfern_core::ui::{ButtonVariant, icon_button, page, text, text_input, toolbar};
 
 use crate::app::{Message, StickyState};
 use crate::database::repository::WindowState;
 use crate::models::Note;
-use crate::themes::{ButtonKind, text_input_style};
-use crate::ui::components::button::icon_button;
-use crate::ui::components::icon::Icon;
 use crate::ui::components::toolbar::{color_selector, formatting};
 
 /// Builds native window settings, restoring saved geometry when available.
@@ -58,69 +58,80 @@ pub fn view<'a>(
     state: &'a crate::app::AppState,
     sticky: &'a StickyState,
 ) -> Element<'a, Message> {
-    let palette = state.palette();
+    let theme = state.theme();
+    let palette = theme.ui_palette();
     let id = sticky.note_id.as_str();
     let editor = &sticky.editor;
     let note_color = crate::config::parse_color(&editor.color);
+    let note_text = readable_text(note_color);
+    let note_background = Color {
+        a: if crate::platform::opacity_supported() {
+            sticky.opacity.clamp(0.35, 1.0)
+        } else {
+            1.0
+        },
+        ..note_color
+    };
 
-    let title = text_input("Untitled note", &editor.title)
-        .font(crate::themes::font(&state.config.appearance.font_family))
+    let title = text_input(&theme, "Untitled note", &editor.title)
+        .font(theme.typography.semibold)
         .on_input(move |value| Message::StickyTitle(id.to_owned(), value))
-        .padding(6)
-        .size(13)
-        .style(move |_theme, status: iced::widget::text_input::Status| {
-            text_input_style(
-                palette,
-                matches!(status, iced::widget::text_input::Status::Focused { .. }),
-            )
-        });
+        .width(Length::Fill);
 
-    let header = row![
-        container(iced::widget::Space::new().width(8).height(8))
-            .style(move |_theme| crate::themes::flat_style(note_color, 4.0)),
-        title,
-        icon_button(
-            Icon::OnTop,
-            if sticky.always_on_top {
-                "Disable always-on-top"
-            } else {
-                "Enable always-on-top (Ctrl+Shift+P)"
+    let swatch = container(iced::widget::Space::new().width(10).height(10)).style({
+        let accent = note_color;
+        move |_iced_theme| iced::widget::container::Style {
+            background: Some(Background::Color(accent)),
+            border: Border {
+                color: palette.border_strong,
+                width: 1.0,
+                radius: 4.0.into(),
             },
-            14,
-            palette,
-            if sticky.always_on_top {
-                ButtonKind::Active
-            } else {
-                ButtonKind::Ghost
-            },
-            Some(Message::StickyOnTop(id.to_owned())),
-        ),
-        icon_button(
-            Icon::Save,
-            "Save now",
-            14,
-            palette,
-            ButtonKind::Ghost,
-            Some(Message::StickySave(id.to_owned())),
-        ),
-        icon_button(
-            Icon::Close,
-            "Close window (note is kept)",
-            14,
-            palette,
-            ButtonKind::Ghost,
-            Some(Message::StickyClose(id.to_owned())),
-        ),
-    ]
-    .spacing(4)
-    .align_y(Alignment::Center)
-    .padding(8);
+            ..iced::widget::container::Style::default()
+        }
+    });
+
+    let header = toolbar(
+        &theme,
+        row![
+            swatch,
+            title,
+            icon_button(&theme, Icon::ArrowUp)
+                .tooltip(if sticky.always_on_top {
+                    "Disable always-on-top"
+                } else {
+                    "Enable always-on-top"
+                })
+                .size(ControlSize::Small)
+                .variant(if sticky.always_on_top {
+                    ButtonVariant::Secondary
+                } else {
+                    ButtonVariant::Ghost
+                })
+                .on_press(Message::StickyOnTop(id.to_owned())),
+            icon_button(&theme, Icon::Save)
+                .tooltip("Save now")
+                .size(ControlSize::Small)
+                .on_press(Message::StickySave(id.to_owned())),
+            icon_button(&theme, Icon::Close)
+                .tooltip("Close window (note is kept)")
+                .size(ControlSize::Small)
+                .on_press(Message::StickyClose(id.to_owned())),
+        ]
+        .spacing(theme.space(Space::Xs))
+        .align_y(Alignment::Center),
+    );
 
     let body: Element<'_, Message> = if editor.preview {
         scrollable(
-            container(text(editor.text()).size(f32::from(state.config.editor.font_size)))
-                .padding(8)
-                .width(Length::Fill),
+            container(
+                iced_text(editor.text())
+                    .size(f32::from(state.config.editor.font_size))
+                    .font(crate::themes::font(&state.config.editor.font_family))
+                    .color(note_text),
+            )
+            .padding(theme.space(Space::Md))
+            .width(Length::Fill),
         )
         .height(Length::Fill)
         .into()
@@ -130,54 +141,73 @@ pub fn view<'a>(
         } else {
             iced_core::text::Wrapping::None
         };
+        let line_height =
+            state.config.editor.line_spacing * f32::from(state.config.editor.font_size);
         text_editor(&editor.content)
             .font(crate::themes::font(&state.config.editor.font_family))
             .on_action(move |action| Message::StickyContent(id.to_owned(), action))
             .placeholder("Write something...")
             .size(f32::from(state.config.editor.font_size))
+            .line_height(iced::Pixels(line_height))
             .wrapping(wrapping)
-            .padding(8)
+            .padding(theme.space(Space::Md))
             .height(Length::Fill)
             .style(move |_theme, _status| iced::widget::text_editor::Style {
-                background: iced::Background::Color(note_color),
-                border: iced::Border::default(),
-                value: palette.text,
-                selection: iced::Color {
+                background: Background::Color(note_background),
+                border: Border::default(),
+                value: note_text,
+                selection: Color {
                     a: 0.25,
                     ..palette.accent
                 },
-                placeholder: palette.muted,
+                placeholder: mix(note_text, note_color, 0.45),
             })
             .into()
     };
 
-    let footer = row![
-        text(format!("{} words", editor.words()))
-            .size(10)
-            .color(palette.muted),
-        iced::widget::Space::new().width(Length::Fill),
-    ]
-    .padding([2, 8]);
+    let body_theme = theme.clone();
+    let body_panel = container(body)
+        .height(Length::Fill)
+        .width(Length::Fill)
+        .style(move |_iced_theme| iced::widget::container::Style {
+            background: Some(Background::Color(note_background)),
+            border: Border {
+                color: palette.border,
+                width: 1.0,
+                radius: body_theme.radius(RadiusToken::Md).into(),
+            },
+            ..iced::widget::container::Style::default()
+        });
 
-    container(
-        column![
-            header,
-            container(formatting(palette, editor, Some(id))).padding([0, 8]),
-            container(color_selector(palette, &editor.color, move |color| {
-                Message::StickyColor(id.to_owned(), color)
-            }))
-            .padding([4, 8]),
-            container(body).height(Length::Fill).padding(2),
-            footer,
-        ]
-        .spacing(2)
-        .height(Length::Fill),
-    )
+    let footer = row![
+        text::caption(&theme, format!("{} words", editor.words())),
+        iced::widget::Space::new().width(Length::Fill),
+        text::caption(&theme, "Ctrl+S to save"),
+    ]
+    .spacing(theme.space(Space::Sm))
+    .align_y(Alignment::Center)
+    .padding(iced::Padding::from([0.0, theme.space(Space::Sm)]));
+
+    let content = column![
+        header,
+        formatting(&theme, editor, Some(id)),
+        container(color_selector(&theme, &editor.color, move |color| {
+            Message::StickyColor(id.to_owned(), color)
+        }))
+        .padding(iced::Padding::from([0.0, theme.space(Space::Xs)])),
+        body_panel,
+        footer,
+    ]
+    .spacing(theme.space(Space::Xs))
     .height(Length::Fill)
-    .width(Length::Fill)
-    .style(move |_theme| iced::widget::container::Style {
-        background: Some(iced::Background::Color(palette.surface)),
-        ..iced::widget::container::Style::default()
-    })
+    .width(Length::Fill);
+
+    page(
+        &theme,
+        container(content)
+            .padding(theme.space(Space::Sm))
+            .height(Length::Fill)
+            .width(Length::Fill),
+    )
     .into()
 }

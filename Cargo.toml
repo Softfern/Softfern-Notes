@@ -1,12 +1,15 @@
 [package]
 name = "softfern-notes"
-version = "1.0.0"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 authors = ["Softfern contributors"]
 description = "Simple software for everyone. A fast, private, open-source desktop notes application."
 license = "MIT"
 readme = "README.md"
+repository = "https://github.com/Softfern/Softfern-Notes"
+homepage = "https://github.com/Softfern/Softfern-Notes"
+documentation = "https://github.com/Softfern/Softfern-Notes#readme"
 keywords = ["notes", "desktop", "iced", "rust"]
 categories = ["gui"]
 
@@ -19,6 +22,7 @@ name = "softfern-notes"
 path = "src/main.rs"
 
 [dependencies]
+softfern-core = { version = "0.1.0", features = ["full"] }
 iced = { version = "0.14", features = ["markdown", "svg", "tokio", "fira-sans"] }
 iced_core = "0.14"
 iced_winit = { version = "0.14", default-features = false }

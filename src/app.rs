@@ -16,7 +16,6 @@ use crate::services::autosave::Autosave;
 use crate::services::backup::BackupInfo;
 use crate::services::updates::ReleaseInfo;
 use crate::shortcuts::Action as ShortcutAction;
-use crate::themes::{AppPalette, effective_mode, iced_theme};
 use crate::ui::windows::{main as main_window, sticky as sticky_window};
 use crate::{Result, SoftfernError};
 
@@ -30,6 +29,7 @@ pub enum Navigation {
     Archive,
     Trash,
     Settings,
+    About,
 }
 
 impl Navigation {
@@ -43,6 +43,7 @@ impl Navigation {
             Self::Archive => "Archive".to_owned(),
             Self::Trash => "Trash".to_owned(),
             Self::Settings => "Settings".to_owned(),
+            Self::About => "About".to_owned(),
         }
     }
 }
@@ -220,6 +221,7 @@ pub enum SettingChange {
     LineSpacing(f32),
     Compact(bool),
     Animations(bool),
+    HighContrast(bool),
     LaunchStartup(bool),
     MinimizeTray(bool),
     RestoreNotes(bool),
@@ -228,6 +230,7 @@ pub enum SettingChange {
     AutoBackups(bool),
     BackupInterval(u64),
     BackupLocation(String),
+    Repository(String),
 }
 
 #[derive(Debug, Clone)]
@@ -364,20 +367,12 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn palette(&self) -> AppPalette {
-        let mode = effective_mode(self.config.appearance.theme, self.system_dark);
-        AppPalette::new(
-            mode,
-            &self.config.appearance.accent,
-            self.config.appearance.compact,
-        )
+    pub fn theme(&self) -> softfern_core::ui::theme::Theme {
+        crate::themes::theme(&self.config, self.system_dark)
     }
 
     pub fn iced_theme(&self) -> iced::Theme {
-        iced_theme(effective_mode(
-            self.config.appearance.theme,
-            self.system_dark,
-        ))
+        self.theme().iced_theme()
     }
 
     fn refresh(&mut self) {
@@ -415,7 +410,7 @@ impl AppState {
                 }
                 Navigation::Archive => note.archived && !note.deleted,
                 Navigation::Trash => note.deleted,
-                Navigation::Settings => false,
+                Navigation::Settings | Navigation::About => false,
             });
             match sort {
                 SortMode::Modified => {
@@ -523,6 +518,7 @@ pub fn boot() -> (AppState, Task<Message>) {
 
     // Restore previously open sticky notes when requested.
     let mut tasks = vec![window::oldest().map(Message::MainWindowReady)];
+
     if state.config.general.restore_open_notes {
         let ids = state
             .database
@@ -1803,6 +1799,9 @@ fn apply_setting(state: &mut AppState, change: SettingChange) -> Task<Message> {
         SettingChange::LineSpacing(value) => state.config.editor.line_spacing = value,
         SettingChange::Compact(value) => state.config.appearance.compact = value,
         SettingChange::Animations(value) => state.config.appearance.animations = value,
+        SettingChange::HighContrast(value) => {
+            state.config.appearance.high_contrast = value
+        }
         SettingChange::LaunchStartup(value) => {
             state.config.general.launch_on_startup = value;
             if let Err(error) = crate::platform::set_startup(value) {
@@ -1826,6 +1825,7 @@ fn apply_setting(state: &mut AppState, change: SettingChange) -> Task<Message> {
         SettingChange::BackupLocation(value) => {
             state.config.data.backup_location = Some(value)
         }
+        SettingChange::Repository(value) => state.config.repository_url = value,
     }
     if !is_color_edit {
         state.config.sanitize();
@@ -2093,9 +2093,8 @@ pub fn subscription(state: &AppState) -> Subscription<Message> {
             } => Message::KeyPressed(key, physical_key, modifiers),
             _ => Message::Noop,
         }),
-        iced::system::theme_changes().map(|mode| {
-            Message::SystemThemeChanged(matches!(mode, iced::theme::Mode::Dark))
-        }),
+        softfern_core::ui::theme::system_theme_changes()
+            .map(|mode| Message::SystemThemeChanged(mode.is_dark())),
         window::close_requests().map(Message::CloseRequested),
         window::close_events().map(Message::WindowClosed),
         window::resize_events().map(|(id, size)| Message::WindowResized(id, size)),

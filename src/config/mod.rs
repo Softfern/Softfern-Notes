@@ -1,10 +1,14 @@
 //! Configuration persisted as a single JSON file in the application data dir.
-//! Invalid or outdated files never crash the application: the broken file is
-//! preserved and sane defaults are used.
+//!
+//! Persistence, validation, migration, atomic writes, and corrupt-file
+//! recovery are provided by [`softfern_core::config`]. Invalid or outdated
+//! files never crash the application: the broken file is preserved and sane
+//! defaults are used.
 
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use softfern_core::config::{ConfigFormat, ConfigManager, ConfigSchema};
 use tracing::{info, warn};
 
 use crate::{Result, SoftfernError, config_path, data_dir};
@@ -28,6 +32,12 @@ impl ThemeMode {
 
     pub const fn all() -> &'static [Self] {
         &[Self::Light, Self::Dark, Self::System]
+    }
+}
+
+impl std::fmt::Display for ThemeMode {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.label())
     }
 }
 
@@ -72,19 +82,22 @@ pub struct AppearanceSettings {
     pub window_opacity: f32,
     pub animations: bool,
     pub compact: bool,
+    /// Strengthens borders and muted text throughout the interface.
+    pub high_contrast: bool,
 }
 
 impl Default for AppearanceSettings {
     fn default() -> Self {
         Self {
             theme: ThemeMode::System,
-            accent: "#3F7D5A".to_owned(),
+            accent: "#2F7044".to_owned(),
             font_family: "SansSerif".to_owned(),
             font_size: 14,
             ui_scale: 1.0,
             window_opacity: 1.0,
             animations: true,
             compact: false,
+            high_contrast: false,
         }
     }
 }
@@ -147,7 +160,7 @@ pub struct Config {
     pub data: DataSettings,
     /// User-editable shortcut map: action id -> human readable key combo.
     pub shortcuts: std::collections::BTreeMap<String, String>,
-    /// Empty until the official repository is configured by the user.
+    /// Empty disables optional update checks and issue links.
     pub repository_url: String,
 }
 
@@ -164,7 +177,16 @@ impl Default for Config {
     }
 }
 
+impl ConfigSchema for Config {
+    // Version 0 keeps compatibility with the existing unversioned settings file.
+    // Softfern Config still provides atomic writes and corrupt-file recovery.
+}
+
 impl Config {
+    fn manager(path: &Path) -> ConfigManager<Self> {
+        ConfigManager::new(path.to_path_buf(), ConfigFormat::Json, Self::default())
+    }
+
     pub fn load() -> Self {
         let path = match config_path() {
             Ok(path) => path,
@@ -177,31 +199,21 @@ impl Config {
     }
 
     pub fn load_from(path: &Path) -> Self {
-        match std::fs::read_to_string(path) {
-            Ok(contents) => match serde_json::from_str::<Self>(&contents) {
-                Ok(mut config) => {
-                    config.sanitize();
-                    info!("Loaded settings from {}", path.display());
-                    config
+        match Self::manager(path).load() {
+            Ok(loaded) => {
+                if let Some(error) = loaded.recovered_error {
+                    warn!("Recovered invalid settings: {error}");
                 }
-                Err(error) => {
-                    warn!("Invalid settings file: {error}");
-                    let backup = path.with_extension("invalid.json");
-                    if let Err(copy_error) = std::fs::write(&backup, &contents) {
-                        warn!("Could not preserve invalid settings: {copy_error}");
-                    }
-                    Self::default()
+                if let Some(backup) = loaded.backup {
+                    warn!("Preserved invalid settings at {}", backup.display());
                 }
-            },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let config = Self::default();
-                if let Err(save_error) = config.save_to(path) {
-                    warn!("Could not write default settings: {save_error}");
-                }
+                let mut config = loaded.config;
+                config.sanitize();
+                info!("Loaded settings from {}", path.display());
                 config
             }
             Err(error) => {
-                warn!("Could not read settings: {error}");
+                warn!("Could not load settings: {error}");
                 Self::default()
             }
         }
@@ -211,20 +223,10 @@ impl Config {
         self.save_to(&config_path()?)
     }
 
-    /// Writes through a temporary file so an interrupted save cannot corrupt
-    /// the previous configuration.
     pub fn save_to(&self, path: &Path) -> Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let json = serde_json::to_string_pretty(self)?;
-        let temp = path.with_extension("json.tmp");
-        std::fs::write(&temp, json)?;
-        if path.exists() {
-            std::fs::remove_file(path)?;
-        }
-        std::fs::rename(&temp, path)?;
-        Ok(())
+        Self::manager(path)
+            .save(self)
+            .map_err(|error| SoftfernError::Config(error.to_string()))
     }
 
     /// Clamps values to ranges that are safe for the renderer and database.
@@ -237,7 +239,7 @@ impl Config {
             self.general.default_color = "#F1F5EC".to_owned();
         }
         if !is_hex_color(&self.appearance.accent) {
-            self.appearance.accent = "#3F7D5A".to_owned();
+            self.appearance.accent = "#2F7044".to_owned();
         }
         self.appearance.font_size = self.appearance.font_size.clamp(10, 28);
         self.appearance.ui_scale = self.appearance.ui_scale.clamp(0.75, 2.0);
@@ -265,7 +267,9 @@ impl Config {
 
     pub fn reset() -> Self {
         let config = Self::default();
-        if let Err(error) = config.save() {
+        if let Ok(path) = config_path()
+            && let Err(error) = Self::manager(&path).reset()
+        {
             warn!("Could not reset settings: {error}");
         }
         config
@@ -364,6 +368,7 @@ mod tests {
         let loaded = Config::load_from(&path);
         assert_eq!(loaded.appearance.accent, config.appearance.accent);
         assert_eq!(loaded.general.default_title, "Untitled note");
+        assert!(!loaded.appearance.high_contrast);
     }
 
     #[test]
@@ -373,7 +378,11 @@ mod tests {
         std::fs::write(&path, "{ this is not json").unwrap();
         let config = Config::load_from(&path);
         assert_eq!(config.appearance.theme, ThemeMode::System);
-        assert!(path.with_extension("invalid.json").exists());
+        let backup_exists = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(std::result::Result::ok)
+            .any(|entry| entry.file_name().to_string_lossy().contains(".corrupt-"));
+        assert!(backup_exists);
     }
 
     #[test]

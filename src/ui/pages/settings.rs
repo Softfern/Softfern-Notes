@@ -1,414 +1,424 @@
-//! Settings page. Every control writes straight to `Config` and persists it.
+//! Settings page built from Softfern UI settings components.
 
-use iced::widget::{
-    button, checkbox, column, container, row, scrollable, slider, text, text_input,
-};
+use iced::widget::{column, row, slider};
 use iced::{Alignment, Element, Length};
+use softfern_core::icons::Icon;
+use softfern_core::ui::theme::{ControlSize, Space};
+use softfern_core::ui::{
+    ButtonVariant, button, dropdown, setting_row, settings_page, settings_section,
+    switch, text, text_input,
+};
 
-use crate::app::{DialogKind, Message, SettingChange};
+use crate::app::{DialogKind, Message, Navigation, SettingChange};
 use crate::config::ThemeMode;
 use crate::shortcuts::Action as ShortcutAction;
-use crate::themes::{ButtonKind, button_style, pad, text_input_style};
-use crate::ui::components::button::label_button;
-use crate::ui::components::icon::Icon;
 use crate::ui::components::toolbar::color_selector;
 
 pub fn view(state: &crate::app::AppState) -> Element<'_, Message> {
-    let palette = state.palette();
+    let theme = state.theme();
+    let palette = theme.ui_palette();
     let config = &state.config;
 
-    let mut content = column![]
-        .spacing(10)
-        .padding(pad(12, 16, 28, 16))
-        .width(Length::Fill);
-
-    content = content.push(section("General"));
-    content = content.push(card(
-        palette,
+    let general = settings_section(
+        &theme,
+        "General",
+        "Startup, window behaviour, and note defaults.",
         column![
-            toggle_row(
+            toggle_setting(
+                &theme,
                 "Launch on system startup",
+                "Start Softfern Notes when you sign in.",
                 config.general.launch_on_startup,
                 SettingChange::LaunchStartup,
-                palette,
             ),
-            toggle_row(
+            toggle_setting(
+                &theme,
                 "Minimize to system tray",
+                "Keep the application running in the tray when supported.",
                 config.general.minimize_to_tray && crate::platform::tray_supported(),
                 SettingChange::MinimizeTray,
-                palette,
             ),
-            toggle_row(
+            toggle_setting(
+                &theme,
                 "Restore open sticky notes",
+                "Reopen detached notes from the previous session.",
                 config.general.restore_open_notes,
                 SettingChange::RestoreNotes,
-                palette,
             ),
-            toggle_row(
+            toggle_setting(
+                &theme,
                 "Confirm before deleting notes",
+                "Ask before moving a note to Trash or deleting it permanently.",
                 config.general.confirm_delete,
                 SettingChange::ConfirmDelete,
-                palette,
             ),
-            input_row(
+            text_setting(
+                &theme,
                 "Default note title",
+                "Used when a new note has no title yet.",
                 &config.general.default_title,
                 "Untitled note",
                 SettingChange::DefaultTitle,
-                palette,
             ),
-            slider_row(
+            slider_setting(
+                &theme,
                 "Autosave delay",
+                "How long typing pauses before the note is saved.",
                 config.general.autosave_ms as u16,
-                200..=5000,
-                100,
+                SliderSpec {
+                    range: 200..=5000,
+                    step: 100,
+                    display: |value| format!("{value} ms"),
+                },
                 |value| SettingChange::Autosave(u64::from(value)),
-                |value| format!("{} ms", value * 100),
-                palette,
-            ),
-            input_row(
-                "Language",
-                &config.general.language,
-                "System",
-                SettingChange::Language,
-                palette,
             ),
         ]
-        .spacing(6),
-    ));
+        .spacing(theme.space(Space::Lg)),
+    );
 
-    content = content.push(section("Appearance"));
-    let next_theme = match config.appearance.theme {
-        ThemeMode::Light => ThemeMode::Dark,
-        ThemeMode::Dark => ThemeMode::System,
-        ThemeMode::System => ThemeMode::Light,
-    };
-    content = content.push(card(
-        palette,
+    let appearance = settings_section(
+        &theme,
+        "Appearance",
+        "Theme, typography, and accessibility.",
         column![
-            choice_row(
+            setting_row(
+                &theme,
                 "Theme",
-                config.appearance.theme.label(),
-                Icon::Palette,
-                Message::Setting(SettingChange::Theme(next_theme)),
-                palette,
+                "Follow the operating system or choose a fixed mode.",
+                dropdown(
+                    &theme,
+                    ThemeMode::all().to_vec(),
+                    Some(config.appearance.theme),
+                    |mode| Message::Setting(SettingChange::Theme(mode)),
+                ),
             ),
-            color_selector(palette, &config.appearance.accent, |color| {
-                Message::Setting(SettingChange::Accent(color))
-            }),
-            input_row(
-                "Accent hex colour",
+            setting_row(
+                &theme,
+                "Accent colour",
+                "Fern green is the default Softfern accent.",
+                color_selector(&theme, &config.appearance.accent, |color| {
+                    Message::Setting(SettingChange::Accent(color))
+                }),
+            ),
+            text_setting(
+                &theme,
+                "Accent hex",
+                "Use a six-digit hex colour for precise branding.",
                 &config.appearance.accent,
-                "#3F7D5A",
+                "#2F7044",
                 SettingChange::Accent,
-                palette,
             ),
-            input_row(
+            text_setting(
+                &theme,
                 "Interface font",
+                "Any installed family; known families map to native fonts.",
                 &config.appearance.font_family,
                 "SansSerif",
                 SettingChange::FontFamily,
-                palette,
             ),
-            slider_row(
+            slider_setting(
+                &theme,
                 "Interface font size",
+                "Adjusts Softfern typography roles together.",
                 config.appearance.font_size,
-                10..=28,
-                1,
+                SliderSpec {
+                    range: 10..=28,
+                    step: 1,
+                    display: |value| format!("{value} px"),
+                },
                 SettingChange::FontSize,
-                |value| format!("{value} px"),
-                palette,
             ),
-            slider_row(
+            slider_setting(
+                &theme,
                 "Interface scaling",
+                "Scales the whole native window, including editor text.",
                 (config.appearance.ui_scale * 100.0) as u16,
-                75..=200,
-                5,
+                SliderSpec {
+                    range: 75..=200,
+                    step: 5,
+                    display: |value| format!("{value}%"),
+                },
                 |value| SettingChange::Scale(f32::from(value) / 100.0),
-                |value| format!("{value}%"),
-                palette,
             ),
-            slider_row(
+            slider_setting(
+                &theme,
                 "Window opacity",
+                "Applies to sticky windows where the platform supports it.",
                 (config.appearance.window_opacity * 100.0) as u16,
-                35..=100,
-                5,
+                SliderSpec {
+                    range: 35..=100,
+                    step: 5,
+                    display: |value| format!("{value}%"),
+                },
                 |value| SettingChange::WindowOpacity(f32::from(value) / 100.0),
-                |value| format!("{value}%"),
-                palette,
             ),
-            toggle_row(
-                "Compact interface",
+            toggle_setting(
+                &theme,
+                "Compact spacing",
+                "Use a denser spacing and radius scale.",
                 config.appearance.compact,
                 SettingChange::Compact,
-                palette
             ),
-            toggle_row(
+            toggle_setting(
+                &theme,
                 "Animations",
+                "Allow Softfern UI transition durations.",
                 config.appearance.animations,
                 SettingChange::Animations,
-                palette
             ),
-            color_selector(palette, &config.general.default_color, |color| {
-                Message::Setting(SettingChange::DefaultColor(color))
-            }),
-            input_row(
+            toggle_setting(
+                &theme,
+                "High contrast",
+                "Strengthen borders and remove low-contrast muted text.",
+                config.appearance.high_contrast,
+                SettingChange::HighContrast,
+            ),
+            setting_row(
+                &theme,
                 "Default note colour",
+                "Applied to new notes; existing note colours are preserved.",
+                color_selector(&theme, &config.general.default_color, |color| {
+                    Message::Setting(SettingChange::DefaultColor(color))
+                }),
+            ),
+            text_setting(
+                &theme,
+                "Default note colour hex",
+                "A six-digit hex colour for the paper tint.",
                 &config.general.default_color,
                 "#F1F5EC",
                 SettingChange::DefaultColor,
-                palette,
             ),
         ]
-        .spacing(6),
-    ));
+        .spacing(theme.space(Space::Lg)),
+    );
 
-    content = content.push(section("Editor"));
-    content = content.push(card(
-        palette,
+    let editor = settings_section(
+        &theme,
+        "Editor",
+        "Writing comfort and Markdown behaviour.",
         column![
-            toggle_row(
+            toggle_setting(
+                &theme,
                 "Word wrapping",
+                "Wrap long lines to the editor width.",
                 config.editor.word_wrap,
                 SettingChange::WordWrap,
-                palette
             ),
-            toggle_row(
+            toggle_setting(
+                &theme,
                 "Show word count",
+                "Display the number of words in the editor footer.",
                 config.editor.show_word_count,
                 SettingChange::ShowWords,
-                palette
             ),
-            toggle_row(
+            toggle_setting(
+                &theme,
                 "Show character count",
+                "Display the number of characters in the editor footer.",
                 config.editor.show_char_count,
                 SettingChange::ShowChars,
-                palette
             ),
-            toggle_row(
+            toggle_setting(
+                &theme,
                 "Markdown preview available",
+                "Enable the preview toggle in the editor toolbar.",
                 config.editor.markdown_preview,
                 SettingChange::MarkdownPreview,
-                palette
             ),
-            input_row(
+            text_setting(
+                &theme,
                 "Editor font",
+                "Any installed family, including monospace fonts.",
                 &config.editor.font_family,
                 "SansSerif",
                 SettingChange::EditorFont,
-                palette,
             ),
-            slider_row(
+            slider_setting(
+                &theme,
                 "Editor font size",
+                "Independent from interface typography.",
                 config.editor.font_size,
-                9..=32,
-                1,
+                SliderSpec {
+                    range: 9..=32,
+                    step: 1,
+                    display: |value| format!("{value} px"),
+                },
                 SettingChange::EditorFontSize,
-                |value| format!("{value} px"),
-                palette,
             ),
-            slider_row(
+            slider_setting(
+                &theme,
                 "Line spacing",
+                "Multiplier applied to the editor line height.",
                 (config.editor.line_spacing * 100.0) as u16,
-                100..=250,
-                5,
+                SliderSpec {
+                    range: 100..=250,
+                    step: 5,
+                    display: |value| format!("{:.2}", f32::from(value) / 100.0),
+                },
                 |value| SettingChange::LineSpacing(f32::from(value) / 100.0),
-                |value| format!("{:.2}", f32::from(value) / 100.0),
-                palette,
             ),
         ]
-        .spacing(6),
-    ));
+        .spacing(theme.space(Space::Lg)),
+    );
 
-    content = content.push(section("Keyboard shortcuts"));
-    let mut shortcuts = column![].spacing(2);
+    let mut shortcuts = column![]
+        .spacing(theme.space(Space::Sm))
+        .width(Length::Fill);
     for action in ShortcutAction::all() {
         let combo = crate::shortcuts::combo_for(&config.shortcuts, *action);
         let id = action.id().to_owned();
         shortcuts = shortcuts.push(
             row![
-                text(action.label()).size(12).color(palette.text).width(200),
-                iced::widget::Space::new().width(Length::Fill),
-                button(text(combo).size(11))
-                    .padding([4, 8])
-                    .style(move |_theme, status| {
-                        button_style(palette, ButtonKind::Secondary, status, 5.0)
-                    })
-                    .on_press(Message::OpenDialog(DialogKind::Shortcut {
-                        action: id.clone(),
-                    })),
+                text::body(&theme, action.label()).width(Length::Fill),
+                button(&theme, combo)
+                    .variant(ButtonVariant::Secondary)
+                    .size(ControlSize::Small)
+                    .on_press(Message::OpenDialog(DialogKind::Shortcut { action: id })),
             ]
-            .spacing(8)
+            .spacing(theme.space(Space::Sm))
             .align_y(Alignment::Center),
         );
     }
-    content = content.push(card(palette, shortcuts));
+    let keyboard = settings_section(
+        &theme,
+        "Keyboard shortcuts",
+        "Click a shortcut to record a different combination.",
+        shortcuts,
+    );
 
-    content = content.push(section("Data and privacy"));
-    content = content.push(card(
-        palette,
+    let data = settings_section(
+        &theme,
+        "Data and privacy",
+        "All notes remain on this device. There is no telemetry, accounts, or background network access.",
         column![
-            toggle_row(
+            toggle_setting(
+                &theme,
                 "Automatic backups",
+                "Create local database snapshots on a schedule.",
                 config.data.automatic_backups,
                 SettingChange::AutoBackups,
-                palette,
             ),
-            slider_row(
+            slider_setting(
+                &theme,
                 "Backup interval",
+                "Time between automatic local backups.",
                 config.data.backup_interval_hours as u16,
-                1..=168,
-                1,
+                SliderSpec {
+                    range: 1..=168,
+                    step: 1,
+                    display: |value| format!("{value} h"),
+                },
                 |value| SettingChange::BackupInterval(u64::from(value)),
-                |value| format!("{value} h"),
-                palette,
             ),
-            input_row(
+            text_setting(
+                &theme,
                 "Backup location",
+                "Leave empty to use the application data folder.",
                 config.data.backup_location.as_deref().unwrap_or(""),
                 "Use application data folder",
                 SettingChange::BackupLocation,
-                palette,
             ),
             row![
-                label_button(
-                    "Import notes",
-                    Some(Icon::Import),
-                    palette,
-                    ButtonKind::Secondary,
-                    Some(Message::ImportFiles)
-                ),
-                label_button(
-                    "Export all",
-                    Some(Icon::Export),
-                    palette,
-                    ButtonKind::Secondary,
-                    Some(Message::ExportAll)
-                ),
-                label_button(
-                    "Create backup",
-                    Some(Icon::Save),
-                    palette,
-                    ButtonKind::Secondary,
-                    Some(Message::BackupNow)
-                ),
-                label_button(
-                    "Restore backup",
-                    Some(Icon::ArchiveRestore),
-                    palette,
-                    ButtonKind::Secondary,
-                    Some(Message::RestoreBackupDialog)
-                ),
+                button(&theme, "Import notes")
+                    .icon(Icon::Download)
+                    .variant(ButtonVariant::Secondary)
+                    .size(ControlSize::Small)
+                    .on_press(Message::ImportFiles),
+                button(&theme, "Export all")
+                    .icon(Icon::Upload)
+                    .variant(ButtonVariant::Secondary)
+                    .size(ControlSize::Small)
+                    .on_press(Message::ExportAll),
+                button(&theme, "Create backup")
+                    .icon(Icon::Save)
+                    .variant(ButtonVariant::Secondary)
+                    .size(ControlSize::Small)
+                    .on_press(Message::BackupNow),
+                button(&theme, "Restore backup")
+                    .icon(Icon::History)
+                    .variant(ButtonVariant::Secondary)
+                    .size(ControlSize::Small)
+                    .on_press(Message::RestoreBackupDialog),
             ]
-            .spacing(6)
+            .spacing(theme.space(Space::Sm))
             .wrap(),
             row![
-                label_button(
-                    "Open data folder",
-                    Some(Icon::FolderOpen),
-                    palette,
-                    ButtonKind::Secondary,
-                    Some(Message::OpenDataFolder)
-                ),
-                label_button(
-                    "Empty trash",
-                    Some(Icon::Trash),
-                    palette,
-                    ButtonKind::Danger,
-                    Some(Message::EmptyTrash)
-                ),
-                label_button(
-                    "Reset settings",
-                    Some(Icon::Refresh),
-                    palette,
-                    ButtonKind::Danger,
-                    Some(Message::OpenDialog(crate::app::DialogKind::ResetSettings))
-                ),
+                button(&theme, "Open data folder")
+                    .icon(Icon::FolderOpen)
+                    .variant(ButtonVariant::Secondary)
+                    .size(ControlSize::Small)
+                    .on_press(Message::OpenDataFolder),
+                button(&theme, "Empty trash")
+                    .icon(Icon::Trash)
+                    .variant(ButtonVariant::Danger)
+                    .size(ControlSize::Small)
+                    .on_press(Message::EmptyTrash),
+                button(&theme, "Reset settings")
+                    .icon(Icon::Refresh)
+                    .variant(ButtonVariant::Danger)
+                    .size(ControlSize::Small)
+                    .on_press(Message::OpenDialog(DialogKind::ResetSettings)),
             ]
-            .spacing(6)
+            .spacing(theme.space(Space::Sm))
             .wrap(),
-            text("All notes stay on this device. No telemetry, accounts or network requests.")
-                .size(11)
-                .color(palette.muted),
         ]
-        .spacing(8),
-    ));
+        .spacing(theme.space(Space::Lg)),
+    );
 
-    content = content.push(section("About"));
-    content = content.push(card(
-        palette,
+    let updates = settings_section(
+        &theme,
+        "Updates and support",
+        "Network access only happens when you explicitly check for updates or open a link.",
         column![
+            text_setting(
+                &theme,
+                "Repository URL",
+                "GitHub repository used for optional update checks and issue reports.",
+                &config.repository_url,
+                "https://github.com/Softfern/Softfern-Notes",
+                SettingChange::Repository,
+            ),
             row![
-                crate::ui::components::icon::view::<Message>(
-                    Icon::Note,
-                    28,
-                    palette.accent
-                ),
-                column![
-                    text("Softfern Notes").size(15),
-                    text("Simple software for everyone.")
-                        .size(11)
-                        .color(palette.muted),
-                ]
-                .spacing(2),
+                button(&theme, "Check for updates")
+                    .icon(Icon::Refresh)
+                    .variant(ButtonVariant::Secondary)
+                    .size(ControlSize::Small)
+                    .on_press(Message::CheckUpdates),
+                button(&theme, "Report an issue")
+                    .icon(Icon::Bug)
+                    .variant(ButtonVariant::Secondary)
+                    .size(ControlSize::Small)
+                    .on_press_maybe(report_issue(state)),
+                button(&theme, "About Softfern Notes")
+                    .icon(Icon::Info)
+                    .variant(ButtonVariant::Ghost)
+                    .size(ControlSize::Small)
+                    .on_press(Message::Navigate(Navigation::About)),
             ]
-            .spacing(10)
-            .align_y(Alignment::Center),
-            text(format!("Version {}", crate::APP_VERSION)).size(12),
-            text(format!("Organization: {}", crate::APP_ORGANIZATION))
-                .size(12)
-                .color(palette.muted),
-            row![
-                text("GitHub repository")
-                    .size(12)
-                    .color(palette.text)
-                    .width(150),
-                text(if config.repository_url.is_empty() {
-                    "Not configured"
-                } else {
-                    &config.repository_url
-                })
-                .size(11)
-                .color(palette.muted),
-                iced::widget::Space::new().width(Length::Fill),
-                label_button(
-                    "Set",
-                    None,
-                    palette,
-                    ButtonKind::Secondary,
-                    Some(Message::OpenDialog(crate::app::DialogKind::SetRepository))
+            .spacing(theme.space(Space::Sm))
+            .wrap(),
+            text::caption(&theme, state.update_status.as_deref().unwrap_or("")),
+            text::caption(
+                &theme,
+                format!(
+                    "Softfern Notes {} · MIT License · Built with Softfern Core",
+                    crate::APP_VERSION
                 ),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-            row![
-                label_button(
-                    "Check for updates",
-                    Some(Icon::Refresh),
-                    palette,
-                    ButtonKind::Secondary,
-                    Some(Message::CheckUpdates)
-                ),
-                label_button(
-                    "Report an issue",
-                    Some(Icon::Github),
-                    palette,
-                    ButtonKind::Secondary,
-                    report_issue(state)
-                ),
-            ]
-            .spacing(6),
-            text(state.update_status.as_deref().unwrap_or(""))
-                .size(11)
-                .color(palette.muted),
-            text("MIT License | Hugeicons (MIT) | Iced (MIT) | SQLite (public domain)")
-                .size(11)
-                .color(palette.muted),
+            )
+            .color(palette.text_muted),
         ]
-        .spacing(8),
-    ));
+        .spacing(theme.space(Space::Md)),
+    );
 
-    scrollable(content).height(Length::Fill).into()
+    settings_page(
+        &theme,
+        "Settings",
+        "Customize Softfern Notes. Changes are saved immediately and remain local to this device.",
+        column![general, appearance, editor, keyboard, data, updates]
+            .spacing(theme.space(Space::Xl))
+            .width(Length::Fill),
+    )
 }
 
 fn report_issue(state: &crate::app::AppState) -> Option<Message> {
@@ -416,116 +426,72 @@ fn report_issue(state: &crate::app::AppState) -> Option<Message> {
         .map(|url| Message::LinkClicked(format!("{url}/issues/new")))
 }
 
-fn section(title: &str) -> Element<'_, Message> {
-    text(title).size(12).into()
-}
-
-fn card<'a>(
-    palette: crate::themes::AppPalette,
-    content: impl Into<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    container(content)
-        .padding(if palette.compact { 10 } else { 14 })
-        .width(Length::Fill)
-        .style(move |_theme| iced::widget::container::Style {
-            background: Some(iced::Background::Color(palette.surface)),
-            border: iced::Border {
-                color: palette.border,
-                width: 1.0,
-                radius: 8.0.into(),
-            },
-            ..iced::widget::container::Style::default()
-        })
-        .into()
-}
-
-fn toggle_row(
-    label: &'static str,
+fn toggle_setting(
+    theme: &softfern_core::ui::theme::Theme,
+    title: &'static str,
+    description: &'static str,
     value: bool,
     change: fn(bool) -> SettingChange,
-    palette: crate::themes::AppPalette,
 ) -> Element<'static, Message> {
-    row![
-        text(label).size(12).color(palette.text),
-        iced::widget::Space::new().width(Length::Fill),
-        checkbox(value).on_toggle(move |value| Message::Setting(change(value))),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center)
+    setting_row(
+        theme,
+        title,
+        description,
+        switch(theme, value, "").on_toggle(move |value| Message::Setting(change(value))),
+    )
     .into()
 }
 
-fn input_row<'a>(
-    label: &'static str,
+fn text_setting<'a>(
+    theme: &softfern_core::ui::theme::Theme,
+    title: &'static str,
+    description: &'static str,
     value: &'a str,
-    placeholder: &'a str,
+    placeholder: &'static str,
     change: impl Fn(String) -> SettingChange + 'static,
-    palette: crate::themes::AppPalette,
 ) -> Element<'a, Message> {
-    row![
-        text(label).size(12).color(palette.text).width(150),
-        text_input(placeholder, value)
+    setting_row(
+        theme,
+        title,
+        description,
+        text_input(theme, placeholder, value)
             .on_input(move |value| Message::Setting(change(value)))
-            .padding(6)
-            .size(12)
-            .style(move |_theme, status| text_input_style(
-                palette,
-                matches!(status, iced::widget::text_input::Status::Focused { .. }),
-            )),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center)
+            .width(Length::Fixed(280.0)),
+    )
     .into()
 }
 
-fn slider_row(
-    label: &'static str,
-    value: u16,
+struct SliderSpec {
     range: std::ops::RangeInclusive<u16>,
     step: u16,
-    change: fn(u16) -> SettingChange,
     display: fn(u16) -> String,
-    palette: crate::themes::AppPalette,
-) -> Element<'static, Message> {
-    row![
-        text(label).size(12).color(palette.text).width(150),
-        slider(range, value, move |value| Message::Setting(change(value)))
-            .step(step)
-            .width(180),
-        text(display(value)).size(11).color(palette.muted),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center)
-    .into()
 }
 
-fn choice_row(
-    label: &'static str,
-    value: &'static str,
-    glyph: Icon,
-    message: Message,
-    palette: crate::themes::AppPalette,
+fn slider_setting(
+    theme: &softfern_core::ui::theme::Theme,
+    title: &'static str,
+    description: &'static str,
+    value: u16,
+    spec: SliderSpec,
+    change: fn(u16) -> SettingChange,
 ) -> Element<'static, Message> {
-    row![
-        text(label).size(12).color(palette.text).width(150),
-        button(
-            row![
-                crate::ui::components::icon::view::<Message>(glyph, 13, palette.muted),
-                text(value).size(12),
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center),
-        )
-        .padding([5, 8])
-        .style(move |_theme, status| button_style(
-            palette,
-            ButtonKind::Secondary,
-            status,
-            6.0
-        ))
-        .on_press(message),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center)
+    let SliderSpec {
+        range,
+        step,
+        display,
+    } = spec;
+    setting_row(
+        theme,
+        title,
+        description,
+        row![
+            slider(range, value, move |value| Message::Setting(change(value)))
+                .step(step)
+                .width(Length::Fixed(180.0)),
+            text::caption(theme, display(value)).width(Length::Fixed(64.0)),
+        ]
+        .spacing(theme.space(Space::Sm))
+        .align_y(Alignment::Center),
+    )
     .into()
 }

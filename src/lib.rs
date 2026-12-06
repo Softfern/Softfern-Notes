@@ -25,7 +25,24 @@ pub const APP_NAME: &str = "Softfern Notes";
 pub const APP_ORGANIZATION: &str = "Softfern";
 pub const APP_SLOGAN: &str = "Simple software for everyone.";
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const DEFAULT_REPOSITORY: &str = "";
+pub const APP_IDENTIFIER: &str = "com.softfern.notes";
+pub const APP_DESCRIPTION: &str =
+    "A fast, private, open-source desktop notes application built with Rust and Iced.";
+pub const DEFAULT_REPOSITORY: &str = "https://github.com/Softfern/Softfern-Notes";
+
+/// Application identity shared by the About page, diagnostics, and packaging.
+pub fn metadata() -> softfern_core::AppMetadata {
+    softfern_core::AppMetadata::new(
+        APP_NAME,
+        APP_VERSION,
+        APP_IDENTIFIER,
+        APP_ORGANIZATION,
+    )
+    .with_description(APP_DESCRIPTION)
+    .with_repository(DEFAULT_REPOSITORY)
+    .with_license("MIT")
+    .with_copyright("Copyright 2026 Softfern")
+}
 
 pub type Result<T> = std::result::Result<T, SoftfernError>;
 

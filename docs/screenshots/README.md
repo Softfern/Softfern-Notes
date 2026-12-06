@@ -1,5 +1,10 @@
 # Screenshots
 
-This directory is reserved for genuine screenshots captured from a release build on Windows, Linux and macOS.
+These are genuine screenshots captured from the v0.1.0 release build on Windows 11. They show only the application windows, without desktop backgrounds or synthetic mock-ups.
 
-No synthetic or AI-generated interface images are included in this repository. Screenshots will be added here when the first public release is prepared; the image files should be named `main-light.png`, `main-dark.png`, `sticky-notes.png` and `settings.png`.
+- `main-light.png` — main window in light mode with the Markdown preview open.
+- `main-dark.png` — the same workspace in dark mode.
+- `settings.png` — the General and Appearance settings sections.
+- `sticky.png` — a detached sticky note with formatting controls.
+
+No AI-generated or composited interface images are included. The screenshots use the real application, real local data, and the shipped Softfern Core interface.
