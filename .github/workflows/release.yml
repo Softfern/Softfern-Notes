@@ -120,6 +120,8 @@ jobs:
           tar -czf "dist/softfern-notes-linux-x86_64.tar.gz" -C dist/package .
 
           cp "target/${{ matrix.target }}/release/softfern-notes" dist/AppDir/usr/bin/softfern-notes
+          chmod +x dist/AppDir/usr/bin/softfern-notes
+          ln -s usr/bin/softfern-notes dist/AppDir/AppRun
           rsvg-convert -w 256 -h 256 assets/logo/softfern-notes.svg -o dist/AppDir/softfern-notes.png
           cp dist/AppDir/softfern-notes.png dist/AppDir/usr/share/icons/hicolor/256x256/apps/softfern-notes.png
           cat > dist/AppDir/softfern-notes.desktop <<EOF
