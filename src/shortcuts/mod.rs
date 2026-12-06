@@ -91,26 +91,31 @@ impl Action {
 /// Default shortcuts. `Cmd` is used on macOS when displayed; internally the
 /// primary modifier is resolved through `Modifiers::command()`.
 pub fn defaults() -> BTreeMap<String, String> {
+    let primary = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
     let pairs = [
-        (Action::NewNote, "Ctrl+N"),
-        (Action::NewSticky, "Ctrl+Shift+N"),
-        (Action::Save, "Ctrl+S"),
-        (Action::Search, "Ctrl+F"),
-        (Action::FindReplace, "Ctrl+H"),
-        (Action::Undo, "Ctrl+Z"),
-        (Action::Redo, "Ctrl+Y"),
-        (Action::SelectAll, "Ctrl+A"),
-        (Action::Bold, "Ctrl+B"),
-        (Action::Italic, "Ctrl+I"),
-        (Action::ToggleOnTop, "Ctrl+Shift+P"),
-        (Action::CloseWindow, "Ctrl+W"),
-        (Action::Settings, "Ctrl+,"),
-        (Action::Quit, "Ctrl+Q"),
-        (Action::Escape, "Escape"),
+        (Action::NewNote, format!("{primary}+N")),
+        (Action::NewSticky, format!("{primary}+Shift+N")),
+        (Action::Save, format!("{primary}+S")),
+        (Action::Search, format!("{primary}+F")),
+        (Action::FindReplace, format!("{primary}+H")),
+        (Action::Undo, format!("{primary}+Z")),
+        (Action::Redo, format!("{primary}+Y")),
+        (Action::SelectAll, format!("{primary}+A")),
+        (Action::Bold, format!("{primary}+B")),
+        (Action::Italic, format!("{primary}+I")),
+        (Action::ToggleOnTop, format!("{primary}+Shift+P")),
+        (Action::CloseWindow, format!("{primary}+W")),
+        (Action::Settings, format!("{primary}+,")),
+        (Action::Quit, format!("{primary}+Q")),
+        (Action::Escape, "Escape".to_owned()),
     ];
     pairs
         .into_iter()
-        .map(|(action, combo)| (action.id().to_owned(), combo.to_owned()))
+        .map(|(action, combo)| (action.id().to_owned(), combo))
         .collect()
 }
 
